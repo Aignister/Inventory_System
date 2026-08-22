@@ -1,0 +1,64 @@
+const express = require('express');
+const cors    = require('cors');
+require('dotenv').config();
+
+const pool = require('./src/config/db');
+
+const app  = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(cors({
+  origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+  credentials: true,
+}));
+
+app.use(express.json());
+
+app.use(express.urlencoded({ extended: true }));
+
+// app.use('/api/auth',       require('./src/routes/auth.routes'));
+// app.use('/api/products',   require('./src/routes/products.routes'));
+// app.use('/api/materials',  require('./src/routes/materials.routes'));
+// app.use('/api/warehouses', require('./src/routes/warehouses.routes'));
+// app.use('/api/movements',  require('./src/routes/movements.routes'));
+// app.use('/api/sales',      require('./src/routes/sales.routes'));
+// app.use('/api/alerts',     require('./src/routes/alerts.routes'));
+// app.use('/api/dashboard',  require('./src/routes/dashboard.routes'));
+
+app.get('/api/health', async (req, res) => {
+  try {
+    const result = await pool.query('SELECT NOW() AS time');
+    res.json({
+      status:    'ok',
+      db:        'connected',
+      timestamp: result.rows[0].time,
+      env:       process.env.NODE_ENV || 'development',
+    });
+  } catch (err) {
+    res.status(503).json({
+      status:  'error',
+      db:      'disconnected',
+      message: err.message,
+    });
+  }
+});
+
+app.use((req, res) => {
+  res.status(404).json({
+    error: `Ruta no encontrada: ${req.method} ${req.url}`,
+  });
+});
+
+app.use((err, req, res, next) => {
+  console.error('Error no manejado:', err.message);
+  res.status(err.status || 500).json({
+    error: err.message || 'Error interno del servidor',
+    ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
+  });
+});
+
+app.listen(PORT, () => {
+  console.log(`Servidor corriendo en http://localhost:${PORT}`);
+  console.log(`Entorno: ${process.env.NODE_ENV || 'development'}`);
+  console.log(`Health check: http://localhost:${PORT}/api/health`);
+});
