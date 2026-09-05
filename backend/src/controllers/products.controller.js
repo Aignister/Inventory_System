@@ -1,0 +1,135 @@
+const q = require('../queries/products.queries');
+
+const getCategories = async (req, res) => {
+  try {
+    const categories = await q.getAllCategories();
+    res.json({ categories });
+  } catch (err) {
+    console.error('getCategories:', err.message);
+    res.status(500).json({ error: 'Error al obtener categorias' });
+  }
+};
+
+const createCategory = async (req, res) => {
+  try {
+    const { name, description, parent_id } = req.body;
+    if (!name) return res.status(400).json({ error: 'El nombre es requerido' });
+
+    const category = await q.createCategory({ name, description, parent_id });
+    res.status(201).json({ message: 'Categoria creada', category });
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'Ya existe una categoria con ese nombre' });
+    }
+    console.error('createCategory:', err.message);
+    res.status(500).json({ error: 'Error al crear categoria' });
+  }
+};
+
+const getProducts = async (req, res) => {
+  try {
+    const { search, category_id, status } = req.query;
+    const products = await q.getAllProducts({ search, category_id, status });
+    res.json({ products, total: products.length });
+  } catch (err) {
+    console.error('getProducts:', err.message);
+    res.status(500).json({ error: 'Error al obtener productos' });
+  }
+};
+
+const getProduct = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const product = await q.getProductById(id);
+
+    if (!product) {
+      return res.status(404).json({ error: 'Producto no encontrado' });
+    }
+
+    const bom = await q.getProductBOM(id);
+    res.json({ product: { ...product, bom } });
+  } catch (err) {
+    console.error('getProduct:', err.message);
+    res.status(500).json({ error: 'Error al obtener producto' });
+  }
+};
+
+const createProduct = async (req, res) => {
+  try {
+    const { sku, name, category_id } = req.body;
+
+    if (!sku || !name || !category_id) {
+      return res.status(400).json({
+        error: 'SKU, nombre y categoria son requeridos',
+      });
+    }
+
+    const product = await q.createProduct(req.body);
+    res.status(201).json({ message: 'Producto creado', product });
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'Ya existe un producto con ese SKU' });
+    }
+    if (err.code === '23503') {
+      return res.status(400).json({ error: 'La categoria especificada no existe' });
+    }
+    console.error('createProduct:', err.message);
+    res.status(500).json({ error: 'Error al crear producto' });
+  }
+};
+
+const updateProduct = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const product = await q.updateProduct(id, req.body);
+
+    if (!product) {
+      return res.status(404).json({ error: 'Producto no encontrado' });
+    }
+    res.json({ message: 'Producto actualizado', product });
+  } catch (err) {
+    if (err.code === '23503') {
+      return res.status(400).json({ error: 'La categoria especificada no existe' });
+    }
+    console.error('updateProduct:', err.message);
+    res.status(500).json({ error: 'Error al actualizar producto' });
+  }
+};
+
+const deleteProduct = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const product = await q.deleteProduct(id);
+
+    if (!product) {
+      return res.status(404).json({ error: 'Producto no encontrado' });
+    }
+    res.json({ message: `Producto "${product.name}" desactivado correctamente` });
+  } catch (err) {
+    console.error('deleteProduct:', err.message);
+    res.status(500).json({ error: 'Error al desactivar producto' });
+  }
+};
+
+const getProductMovements = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { limit } = req.query;
+    const movements = await q.getProductMovements(id, { limit: parseInt(limit) || 50 });
+    res.json({ movements });
+  } catch (err) {
+    console.error('getProductMovements:', err.message);
+    res.status(500).json({ error: 'Error al obtener movimientos' });
+  }
+};
+
+module.exports = {
+  getCategories,
+  createCategory,
+  getProducts,
+  getProduct,
+  createProduct,
+  updateProduct,
+  deleteProduct,
+  getProductMovements,
+};
