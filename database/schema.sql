@@ -299,6 +299,8 @@ ALTER TABLE inventory_movements ADD CONSTRAINT fk_mov_user FOREIGN KEY (moved_by
 
 ALTER TABLE sales_orders ADD CONSTRAINT fk_so_user FOREIGN KEY (created_by) REFERENCES users(user_id);
 
+ALTER TABLE product_categories ADD CONSTRAINT uq_product_categories_name UNIQUE (name);
+
 -- ===================================================
 --          GROUP 8 - ALERTAS DEL SISTEMA             
 -- ===================================================
