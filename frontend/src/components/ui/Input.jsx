@@ -8,6 +8,8 @@ export const Input = ({
   disabled   = false,
   required   = false,
   className  = '',
+  leftIcon,
+  rightIcon,
   ...props
 }) => {
   const inputClass = `
@@ -15,6 +17,8 @@ export const Input = ({
     text-sm text-text-primary placeholder:text-text-secondary
     focus:outline-none focus:ring-1 transition-colors
     disabled:opacity-40 disabled:cursor-not-allowed
+    ${leftIcon ? 'pl-9' : ''}
+    ${rightIcon ? 'pr-9' : ''}
     ${error
       ? 'border-danger focus:border-danger focus:ring-danger'
       : 'border-bg-border focus:border-accent focus:ring-accent'
@@ -29,18 +33,28 @@ export const Input = ({
           {required && <span className="text-danger ml-1">*</span>}
         </label>
       )}
-      <input
-        type={type}
-        value={value}
-        onChange={onChange}
-        placeholder={placeholder}
-        disabled={disabled}
-        className={inputClass}
-        {...props}
-      />
-      {error && (
-        <p className="text-xs text-danger">{error}</p>
-      )}
+      <div className="relative">
+        {leftIcon && (
+          <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary">
+            {leftIcon}
+          </span>
+        )}
+        <input
+          type={type}
+          value={value}
+          onChange={onChange}
+          placeholder={placeholder}
+          disabled={disabled}
+          className={inputClass}
+          {...props}
+        />
+        {rightIcon && (
+          <span className="absolute right-3 top-1/2 -translate-y-1/2">
+            {rightIcon}
+          </span>
+        )}
+      </div>
+      {error && <p className="text-xs text-danger">{error}</p>}
     </div>
   );
 };
