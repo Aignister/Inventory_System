@@ -43,7 +43,6 @@ export default function Login() {
 
   return (
     <div className="min-h-screen flex items-center justify-center px-4 relative overflow-hidden">
-      {/* Único acento visual: resplandor sutil, estático, sin animación dispersa */}
       <div
         className="pointer-events-none absolute -top-32 left-1/2 -translate-x-1/2 h-150 w-150 rounded-full bg-accent/10 blur-[120px]"
         aria-hidden="true"
