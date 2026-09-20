@@ -23,6 +23,27 @@ const createCategory = async ({ name, description, parent_id }) => {
   return result.rows[0];
 };
 
+const updateCategory = async (category_id, { name, description, parent_id }) => {
+  const result = await pool.query(`
+    UPDATE product_categories SET
+      name        = $1,
+      description = $2,
+      parent_id   = $3
+    WHERE category_id = $4
+    RETURNING *
+  `, [name, description || null, parent_id || null, category_id]);
+  return result.rows[0];
+};
+
+const deleteCategory = async (category_id) => {
+  const result = await pool.query(`
+    DELETE FROM product_categories
+    WHERE category_id = $1
+    RETURNING category_id, name
+  `, [category_id]);
+  return result.rows[0];
+};
+
 const getAllProducts = async ({ search, category_id, status } = {}) => {
   const conditions = ['p.is_active = true'];
   const params = [];
@@ -50,10 +71,12 @@ const getAllProducts = async ({ search, category_id, status } = {}) => {
       p.sku,
       p.barcode,
       p.name,
+      p.category_id,
       p.unit_of_measure,
       p.standard_cost,
       p.list_price,
       p.reorder_point,
+      p.reorder_quantity,
       p.lead_time_days,
       p.volume_m3,
       p.weight_kg,
@@ -123,21 +146,21 @@ const updateProduct = async (product_id, data) => {
       name              = $1,
       barcode           = $2,
       category_id       = $3,
-      unit_of_measure   = $4,
-      standard_cost     = $5,
-      list_price        = $6,
+      unit_of_measure   = COALESCE($4, unit_of_measure),
+      standard_cost     = COALESCE($5, standard_cost),
+      list_price        = COALESCE($6, list_price),
       weight_kg         = $7,
       volume_m3         = $8,
-      reorder_point     = $9,
-      reorder_quantity  = $10,
-      lead_time_days    = $11,
+      reorder_point     = COALESCE($9, reorder_point),
+      reorder_quantity  = COALESCE($10, reorder_quantity),
+      lead_time_days    = COALESCE($11, lead_time_days),
       updated_at        = NOW()
     WHERE product_id = $12
     RETURNING *
   `, [
-    name, barcode || null, category_id, unit_of_measure,
-    standard_cost, list_price, weight_kg || null, volume_m3 || null,
-    reorder_point, reorder_quantity, lead_time_days,
+    name, barcode || null, category_id, unit_of_measure ?? null,
+    standard_cost ?? null, list_price ?? null, weight_kg ?? null, volume_m3 ?? null,
+    reorder_point ?? null, reorder_quantity ?? null, lead_time_days ?? null,
     product_id,
   ]);
   return result.rows[0];
@@ -195,6 +218,8 @@ const getProductBOM = async (product_id) => {
 module.exports = {
   getAllCategories,
   createCategory,
+  updateCategory,
+  deleteCategory,
   getAllProducts,
   getProductById,
   createProduct,
