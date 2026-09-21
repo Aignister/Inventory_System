@@ -53,7 +53,7 @@ export const Table = ({
                 {columns.map(col => (
                   <td
                     key={col.key}
-                    className={`px-4 py-3 text-text-primary ${col.cellClass || ''}`}
+                    className={`px-4 py-3 text-text-primary ${col.cellClass || col.className || ''}`}
                   >
                     {col.render ? col.render(row[col.key], row) : row[col.key]}
                   </td>
