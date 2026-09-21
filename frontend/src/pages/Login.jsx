@@ -4,7 +4,7 @@ import { Mail, Lock, Eye, EyeOff } from 'lucide-react';
 import { Input } from '../components/ui/Input';
 import Button from '../components/ui/Button';
 import { Card, CardBody } from '../components/ui/Card';
-import { apiFetch } from '../api/client';
+import { apiFetch } from '../lib/client';
 
 export default function Login() {
   const navigate = useNavigate();
