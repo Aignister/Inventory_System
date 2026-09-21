@@ -1,0 +1,88 @@
+import { NavLink, useNavigate } from 'react-router-dom';
+import {
+  LayoutDashboard, Warehouse, Package, Boxes,
+  ArrowLeftRight, ShoppingCart, Bell, LogOut,
+} from 'lucide-react';
+import { apiFetch } from '../../lib/client';
+
+const NAV_ITEMS = [
+  { to: '/dashboard',    label: 'Dashboard',   icon: LayoutDashboard },
+  { to: '/warehouses',   label: 'Almacenes',   icon: Warehouse },
+  { to: '/products',     label: 'Productos',   icon: Package },
+  { to: '/materials',    label: 'Materiales',  icon: Boxes },
+  { to: '/movements',    label: 'Movimientos', icon: ArrowLeftRight },
+  { to: '/sales',        label: 'Ventas',      icon: ShoppingCart },
+  { to: '/alerts',       label: 'Alertas',     icon: Bell },
+];
+
+export const Sidebar = () => {
+  const navigate = useNavigate();
+  const user = JSON.parse(localStorage.getItem('user') || 'null');
+
+  const handleLogout = async () => {
+    try {
+      await apiFetch('/auth/logout', { method: 'POST' });
+    } catch {
+    } finally {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      navigate('/login', { replace: true });
+    }
+  };
+
+  const initials = user
+    ? `${user.first_name?.[0] || ''}${user.last_name?.[0] || ''}`.toUpperCase()
+    : '?';
+
+  return (
+    <aside className="flex h-screen w-60 shrink-0 flex-col border-r border-bg-border bg-bg-surface">
+      <div className="px-5 py-5">
+        <p className="text-sm font-semibold text-text-primary">Sistema de Inventarios</p>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto px-3 py-2">
+        <ul className="flex flex-col gap-1">
+          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+            <li key={to}>
+              <NavLink
+                to={to}
+                className={({ isActive }) => `
+                  flex items-center gap-3 rounded px-3 py-2 text-sm transition-colors
+                  ${isActive
+                    ? 'bg-accent/10 text-accent'
+                    : 'text-text-secondary hover:bg-bg-elevated hover:text-text-primary'
+                  }
+                `}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                {label}
+              </NavLink>
+            </li>
+          ))}
+        </ul>
+      </nav>
+
+      <div className="border-t border-bg-border px-3 py-3">
+        <div className="flex items-center gap-3 rounded px-2 py-2">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-bg-elevated text-xs font-medium text-text-primary">
+            {initials}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm text-text-primary">
+              {user ? `${user.first_name} ${user.last_name}` : 'Usuario'}
+            </p>
+            <p className="truncate text-xs text-text-secondary">{user?.role || ''}</p>
+          </div>
+          <button
+            onClick={handleLogout}
+            className="rounded p-1.5 text-text-secondary transition-colors hover:bg-bg-elevated hover:text-danger"
+            aria-label="Cerrar sesión"
+            title="Cerrar sesión"
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    </aside>
+  );
+};
