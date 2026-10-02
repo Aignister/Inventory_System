@@ -14,7 +14,19 @@ const getAlerts = async (req, res) => {
 const acknowledgeAlert = async (req, res) => {
   try {
     const alert = await q.acknowledgeAlert(req.params.id, req.user.user_id);
-    if (!alert) return res.status(404).json({ error: 'Alerta no encontrada' });
+
+    if (!alert) {
+      const existing = await q.getSystemAlertById(req.params.id);
+      if (!existing) {
+        return res.status(404).json({ error: 'Alerta no encontrada' });
+      }
+      return res.status(409).json({
+        error: existing.status === 'RESOLVED'
+          ? 'Esta alerta ya se resolvió automáticamente (la condición ya no persiste)'
+          : 'Esta alerta ya fue atendida',
+      });
+    }
+
     res.json({ message: 'Alerta marcada como atendida', alert });
   } catch (err) {
     console.error('acknowledgeAlert:', err.message);
@@ -24,7 +36,7 @@ const acknowledgeAlert = async (req, res) => {
 
 const getAlertRules = async (req, res) => {
   try {
-    const rules = await q.getAlertRules(req.user.user_id);
+    const rules = await q.getAlertRules();
     res.json({ rules });
   } catch (err) {
     console.error('getAlertRules:', err.message);
@@ -45,6 +57,34 @@ const createAlertRule = async (req, res) => {
   } catch (err) {
     console.error('createAlertRule:', err.message);
     res.status(500).json({ error: 'Error al crear regla' });
+  }
+};
+
+const updateAlertRule = async (req, res) => {
+  try {
+    const { name, metric, operator, threshold_value } = req.body;
+    if (!name || !metric || !operator || threshold_value === undefined) {
+      return res.status(400).json({
+        error: 'name, metric, operator y threshold_value son requeridos',
+      });
+    }
+    const rule = await q.updateAlertRule(req.params.id, req.body);
+    if (!rule) return res.status(404).json({ error: 'Regla no encontrada' });
+    res.json({ message: 'Regla actualizada', rule });
+  } catch (err) {
+    console.error('updateAlertRule:', err.message);
+    res.status(500).json({ error: 'Error al actualizar regla' });
+  }
+};
+
+const deactivateAlertRule = async (req, res) => {
+  try {
+    const rule = await q.deactivateAlertRule(req.params.id);
+    if (!rule) return res.status(404).json({ error: 'Regla no encontrada' });
+    res.json({ message: `Regla "${rule.name}" desactivada` });
+  } catch (err) {
+    console.error('deactivateAlertRule:', err.message);
+    res.status(500).json({ error: 'Error al desactivar regla' });
   }
 };
 
@@ -79,6 +119,6 @@ const resolveRecommendation = async (req, res) => {
 
 module.exports = {
   getAlerts, acknowledgeAlert,
-  getAlertRules, createAlertRule,
+  getAlertRules, createAlertRule, updateAlertRule, deactivateAlertRule,
   getRecommendations, resolveRecommendation,
 };
