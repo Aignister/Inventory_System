@@ -25,14 +25,26 @@ const getMaterial = async (req, res) => {
 const createMaterial = async (req, res) => {
   try {
     const { sku, name } = req.body;
-    if (!sku || !name) {
-      return res.status(400).json({ error: 'SKU y nombre son requeridos' });
+
+    const missing = [];
+    if (!sku) missing.push('SKU');
+    if (!name) missing.push('nombre');
+    if (missing.length > 0) {
+      return res.status(400).json({
+        error: `Campos requeridos faltantes: ${missing.join(', ')}`,
+      });
     }
+
     const material = await q.createMaterial(req.body);
     res.status(201).json({ message: 'Material creado', material });
   } catch (err) {
     if (err.code === '23505') {
       return res.status(409).json({ error: 'Ya existe un material con ese SKU' });
+    }
+    if (err.code === '22003') {
+      return res.status(400).json({
+        error: 'Uno de los valores numéricos excede el máximo permitido (ej. volumen máximo: 99.999999 m³, peso máximo: 99999.999 kg)',
+      });
     }
     console.error('createMaterial:', err.message);
     res.status(500).json({ error: 'Error al crear material' });
@@ -45,6 +57,16 @@ const updateMaterial = async (req, res) => {
     if (!material) return res.status(404).json({ error: 'Material no encontrado' });
     res.json({ message: 'Material actualizado', material });
   } catch (err) {
+    if (err.code === '22003') {
+      return res.status(400).json({
+        error: 'Uno de los valores numéricos excede el máximo permitido (ej. volumen máximo: 99.999999 m³, peso máximo: 99999.999 kg)',
+      });
+    }
+    if (err.code === '23505' && err.constraint === 'uq_material_suppliers_preferred') {
+      return res.status(409).json({
+      error: 'Este material ya tiene un proveedor preferido. Quita la preferencia del actual antes de asignar uno nuevo.',
+      });
+    }
     console.error('updateMaterial:', err.message);
     res.status(500).json({ error: 'Error al actualizar material' });
   }
@@ -102,22 +124,50 @@ const getSuppliers = async (req, res) => {
 const createSupplier = async (req, res) => {
   try {
     const { code, name } = req.body;
-    if (!code || !name) {
-      return res.status(400).json({ error: 'Codigo y nombre del proveedor son requeridos' });
+    const missing = [];
+    if (!code) missing.push('código');
+    if (!name) missing.push('nombre');
+    if (missing.length > 0) {
+      return res.status(400).json({ error: `Campos requeridos faltantes: ${missing.join(', ')}` });
     }
     const supplier = await q.createSupplier(req.body);
     res.status(201).json({ message: 'Proveedor creado', supplier });
   } catch (err) {
     if (err.code === '23505') {
-      return res.status(409).json({ error: 'Ya existe un proveedor con ese codigo' });
+      return res.status(409).json({ error: 'Ya existe un proveedor con ese código' });
     }
     console.error('createSupplier:', err.message);
     res.status(500).json({ error: 'Error al crear proveedor' });
   }
 };
 
+const updateSupplier = async (req, res) => {
+  try {
+    const { name } = req.body;
+    if (!name) return res.status(400).json({ error: 'El nombre es requerido' });
+
+    const supplier = await q.updateSupplier(req.params.id, req.body);
+    if (!supplier) return res.status(404).json({ error: 'Proveedor no encontrado' });
+    res.json({ message: 'Proveedor actualizado', supplier });
+  } catch (err) {
+    console.error('updateSupplier:', err.message);
+    res.status(500).json({ error: 'Error al actualizar proveedor' });
+  }
+};
+
+const deleteSupplier = async (req, res) => {
+  try {
+    const supplier = await q.deleteSupplier(req.params.id);
+    if (!supplier) return res.status(404).json({ error: 'Proveedor no encontrado' });
+    res.json({ message: `Proveedor "${supplier.name}" desactivado` });
+  } catch (err) {
+    console.error('deleteSupplier:', err.message);
+    res.status(500).json({ error: 'Error al desactivar proveedor' });
+  }
+};
+
 module.exports = {
   getMaterials, getMaterial, createMaterial, updateMaterial, deleteMaterial,
   addBOMItem, removeBOMItem,
-  getSuppliers, createSupplier,
+  getSuppliers, createSupplier, updateSupplier, deleteSupplier,
 };
