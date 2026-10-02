@@ -20,6 +20,14 @@ export const STATUS_VARIANT = {
   RESOLVED:     'success',
   CRITICAL:     'danger',
   WARNING:      'warning',
+  ENTRY:        'success',
+  EXIT:         'warning',
+  TRANSFER:     'info',
+  ADJUSTMENT:   'neutral',
+  RETURN:       'warning',
+  ACCEPTED:     'success',
+  REJECTED:     'danger',
+  IGNORED:      'neutral',
 };
 
 export const STATUS_LABEL = {
@@ -36,6 +44,14 @@ export const STATUS_LABEL = {
   RESOLVED:     'Resuelta',
   CRITICAL:     'Crítico',
   WARNING:      'Alerta',
+  ENTRY:        'Entrada',
+  EXIT:         'Salida',
+  TRANSFER:     'Transferencia',
+  ADJUSTMENT:   'Ajuste',
+  RETURN:       'Devolución',
+  ACCEPTED:     'Aceptada',
+  REJECTED:     'Rechazada',
+  IGNORED:      'Ignorada',
 };
 
 const Badge = ({ status, variant, label, className = '' }) => {
