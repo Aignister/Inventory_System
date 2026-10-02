@@ -186,9 +186,11 @@ const getProductMovements = async (product_id, { limit = 50 } = {}) => {
       m.reference_type,
       m.moved_at,
       w.name   AS warehouse,
+      pc.name  AS category_at_movement,
       u.first_name || ' ' || u.last_name AS moved_by
     FROM inventory_movements m
     JOIN warehouses w ON w.warehouse_id = m.warehouse_id
+    LEFT JOIN product_categories pc ON pc.category_id = m.category_id
     LEFT JOIN users u ON u.user_id = m.moved_by
     WHERE m.product_id = $1
     ORDER BY m.moved_at DESC
