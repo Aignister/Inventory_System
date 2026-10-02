@@ -17,8 +17,10 @@ const getAllMaterials = async ({ search } = {}) => {
       r.unit_of_measure,
       r.unit_cost,
       r.reorder_point,
+      r.reorder_quantity,
       r.lead_time_days,
       r.lead_time_variance,
+      sup.name AS preferred_supplier,
       COALESCE(SUM(ms.quantity_on_hand), 0)  AS total_stock,
       COALESCE(SUM(ms.quantity_available), 0) AS total_available,
       CASE
@@ -30,8 +32,11 @@ const getAllMaterials = async ({ search } = {}) => {
       END AS stock_status
     FROM raw_materials r
     LEFT JOIN material_stock ms ON ms.material_id = r.material_id
+    LEFT JOIN material_suppliers msup
+      ON msup.material_id = r.material_id AND msup.is_preferred = true
+    LEFT JOIN suppliers sup ON sup.supplier_id = msup.supplier_id
     WHERE ${conditions.join(' AND ')}
-    GROUP BY r.material_id
+    GROUP BY r.material_id, sup.name
     ORDER BY r.name
   `, params);
   return result.rows;
@@ -69,7 +74,7 @@ const createMaterial = async (data) => {
     )
     RETURNING *
   `, [
-    sku, name, description || null, unit_of_measure || 'KG',
+    sku, name, description || null, unit_of_measure || 'PZA',
     unit_cost || 0, reorder_point || 0, reorder_quantity || 0,
     lead_time_days || 0, lead_time_variance || 0,
     weight_kg || null, volume_m3 || null,
@@ -81,25 +86,28 @@ const updateMaterial = async (material_id, data) => {
   const {
     name, description, unit_of_measure, unit_cost,
     reorder_point, reorder_quantity, lead_time_days, lead_time_variance,
+    weight_kg, volume_m3,
   } = data;
 
   const result = await pool.query(`
     UPDATE raw_materials SET
       name               = $1,
       description        = $2,
-      unit_of_measure    = $3,
-      unit_cost          = $4,
-      reorder_point      = $5,
-      reorder_quantity   = $6,
-      lead_time_days     = $7,
-      lead_time_variance = $8,
+      unit_of_measure    = COALESCE($3, unit_of_measure),
+      unit_cost          = COALESCE($4, unit_cost),
+      reorder_point      = COALESCE($5, reorder_point),
+      reorder_quantity   = COALESCE($6, reorder_quantity),
+      lead_time_days     = COALESCE($7, lead_time_days),
+      lead_time_variance = COALESCE($8, lead_time_variance),
+      weight_kg          = $9,
+      volume_m3          = $10,
       updated_at         = NOW()
-    WHERE material_id = $9
+    WHERE material_id = $11
     RETURNING *
   `, [
-    name, description || null, unit_of_measure,
-    unit_cost, reorder_point, reorder_quantity,
-    lead_time_days, lead_time_variance,
+    name, description || null, unit_of_measure ?? null, unit_cost ?? null,
+    reorder_point ?? null, reorder_quantity ?? null, lead_time_days ?? null, lead_time_variance ?? null,
+    weight_kg ?? null, volume_m3 ?? null,
     material_id,
   ]);
   return result.rows[0];
@@ -173,6 +181,48 @@ const createSupplier = async (data) => {
   return result.rows[0];
 };
 
+const updateSupplier = async (supplier_id, data) => {
+  const {
+    name, contact_name, email, phone,
+    address, city, state, country_code,
+    quality_score, on_time_delivery_rate, defect_rate,
+  } = data;
+
+  const result = await pool.query(`
+    UPDATE suppliers SET
+      name                   = $1,
+      contact_name           = $2,
+      email                  = $3,
+      phone                  = $4,
+      address                = $5,
+      city                   = $6,
+      state                  = $7,
+      country_code           = COALESCE($8, country_code),
+      quality_score          = COALESCE($9, quality_score),
+      on_time_delivery_rate  = COALESCE($10, on_time_delivery_rate),
+      defect_rate            = COALESCE($11, defect_rate),
+      updated_at             = NOW()
+    WHERE supplier_id = $12
+    RETURNING *
+  `, [
+    name, contact_name || null, email || null, phone || null,
+    address || null, city || null, state || null, country_code || null,
+    quality_score ?? null, on_time_delivery_rate ?? null, defect_rate ?? null,
+    supplier_id,
+  ]);
+  return result.rows[0];
+};
+
+const deleteSupplier = async (supplier_id) => {
+  const result = await pool.query(`
+    UPDATE suppliers
+    SET is_active = false, updated_at = NOW()
+    WHERE supplier_id = $1
+    RETURNING supplier_id, name
+  `, [supplier_id]);
+  return result.rows[0];
+};
+
 module.exports = {
   getAllMaterials,
   getMaterialById,
@@ -183,4 +233,6 @@ module.exports = {
   removeBOMItem,
   getAllSuppliers,
   createSupplier,
+  updateSupplier,
+  deleteSupplier,
 };
