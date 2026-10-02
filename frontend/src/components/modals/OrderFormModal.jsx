@@ -33,8 +33,6 @@ export function OrderFormModal({ isOpen, onClose, customers, onSaved }) {
     setLines((prev) => prev.map((line, i) => {
       if (i !== index) return line;
       const updated = { ...line, [field]: value };
-      // Al elegir producto, prellena el precio con el precio de lista —
-      // el usuario puede seguir editándolo manualmente después.
       if (field === 'product_id') {
         const product = products.find((p) => p.product_id === value);
         if (product && !updated.unit_price) {
