@@ -8,15 +8,15 @@ import { Table } from '../components/ui/Table';
 import { getAlerts, acknowledgeAlert } from '../api/alerts';
 
 const STATUS_OPTIONS = [
-  { value: '', label: 'Todos los estados' },
-  { value: 'PENDING', label: 'Pendiente' },
+  { value: '',             label: 'Todos los estados' },
+  { value: 'PENDING',      label: 'Pendiente' },
   { value: 'ACKNOWLEDGED', label: 'Atendida' },
-  { value: 'RESOLVED', label: 'Resuelta' },
+  { value: 'RESOLVED',     label: 'Resuelta' },
 ];
 
 const SEVERITY_OPTIONS = [
   { value: '', label: 'Todas las severidades' },
-  { value: 'WARNING', label: 'Alerta' },
+  { value: 'WARNING',  label: 'Alerta' },
   { value: 'CRITICAL', label: 'Crítico' },
 ];
 
