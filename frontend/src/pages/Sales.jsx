@@ -60,7 +60,6 @@ export default function Sales() {
 
   useEffect(() => {
     loadOrders();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusFilter, customerFilter]);
 
   const customerOptions = [
