@@ -150,7 +150,7 @@ CREATE TABLE IF NOT EXISTS inventory_stock (
     stock_id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     product_id              UUID NOT NULL REFERENCES products(product_id),
     warehouse_id            UUID NOT NULL REFERENCES warehouses(warehouse_id),
-    quantity_on_hand        DECIMAL(12,4) NOT NULL DEFAULT 0,
+    quantity_on_hand        DECIMAL(12,4) NOT NULL DEFAULT 0 CHECK (quantity_on_hand >= 0),
     quantity_reserved       DECIMAL(12,4) NOT NULL DEFAULT 0,
     quantity_available      DECIMAL(12,4) GENERATED ALWAYS AS (quantity_on_hand - quantity_reserved) STORED,
     occupied_volume_m3      DECIMAL(14,6) GENERATED ALWAYS AS (quantity_on_hand * 0) STORED, -- se recalcula via un trigger utilizando producs.volume_m3
@@ -164,7 +164,7 @@ CREATE TABLE IF NOT EXISTS material_stock (
     stock_id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     material_id             UUID NOT NULL REFERENCES raw_materials(material_id),
     warehouse_id            UUID NOT NULL REFERENCES warehouses(warehouse_id),
-    quantity_on_hand        DECIMAL(12,4) NOT NULL DEFAULT 0,
+    quantity_on_hand        quantity_on_hand DECIMAL(12,4) NOT NULL DEFAULT 0 CHECK (quantity_on_hand >= 0),
     quantity_reserved       DECIMAL(12,4) NOT NULL DEFAULT 0,
     quantity_available      DECIMAL(12,4) GENERATED ALWAYS AS (quantity_on_hand - quantity_reserved) STORED,
     last_updated            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -179,6 +179,7 @@ CREATE TABLE IF NOT EXISTS inventory_movements (
     movement_id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     product_id              UUID REFERENCES products(product_id),
     material_id             UUID REFERENCES raw_materials(material_id),
+    category_id             UUID REFERENCES product_categories(category_id),
     warehouse_id            UUID NOT NULL REFERENCES warehouses(warehouse_id),
     warehouse_dest_id       UUID REFERENCES warehouses(warehouse_id),
     movement_type           VARCHAR(20) NOT NULL,
@@ -201,6 +202,8 @@ CREATE INDEX idx_movements_product_date ON inventory_movements(product_id, moved
 CREATE INDEX idx_movements_warehouse_date ON inventory_movements(warehouse_id, moved_at DESC);
 
 CREATE INDEX idx_movements_type_date ON inventory_movements(movement_type, moved_at DESC);
+
+CREATE UNIQUE INDEX uq_material_suppliers_preferred ON material_suppliers (material_id) WHERE is_preferred = true;
 
 -- ===================================================
 --      GROUP 6 - CLIENTES Y ORDENES DE VENTA         
@@ -251,6 +254,7 @@ CREATE TABLE IF NOT EXISTS sales_order_lines (
     discount_pct            DECIMAL(5,4) NOT NULL DEFAULT 0,
     line_total              DECIMAL(14,4) GENERATED ALWAYS AS (quantity_ordered * unit_price * (1 - discount_pct)) STORED,
     benefit_per_unit        DECIMAL(12,4),
+    category_id             UUID REFERENCES product_categories(category_id),
     UNIQUE(order_id, product_id)
 );
 
@@ -335,6 +339,7 @@ CREATE TABLE IF NOT EXISTS system_alerts (
     status                  VARCHAR(20) NOT NULL DEFAULT 'PENDING',
     acknowledged_by         UUID REFERENCES users(user_id),
     acknowledged_at         TIMESTAMPTZ,
+    resolved_at             TIMESTAMPTZ,
     triggered_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -396,26 +401,41 @@ CREATE TABLE IF NOT EXISTS ai_recommendations (
 --       GROUP 0.0 - VISTAS PARA DASHBOARD            
 -- ===================================================
 
-CREATE VIEW v_warehouse_occupancy AS
-    SELECT w.warehouse_id, w.code, w.name, w.total_capacity_m3, w.alert_threshold_pct, w.critical_threshold_pct,
-        COALESCE(SUM(p.volume_m3 * s.quantity_on_hand), 0) AS occupied_volume_m3,
+CREATE OR REPLACE VIEW v_warehouse_occupancy AS
+    SELECT
+        w.warehouse_id,
+        w.code,
+        w.name,
+        w.total_capacity_m3,
+        w.alert_threshold_pct,
+        w.critical_threshold_pct,
+        COALESCE(pv.vol, 0) + COALESCE(mv.vol, 0) AS occupied_volume_m3,
         CASE
             WHEN w.total_capacity_m3 > 0
-                THEN ROUND(COALESCE(SUM(p.volume_m3 * s.quantity_on_hand), 0) / w.total_capacity_m3 * 100, 2)
+                THEN ROUND((COALESCE(pv.vol, 0) + COALESCE(mv.vol, 0)) / w.total_capacity_m3 * 100, 2)
             ELSE 0
         END AS occupancy_pct,
         CASE
-            WHEN COALESCE(SUM(p.volume_m3 * s.quantity_on_hand), 0) / NULLIF(w.total_capacity_m3, 0) * 100 >= w.critical_threshold_pct
+            WHEN (COALESCE(pv.vol, 0) + COALESCE(mv.vol, 0)) / NULLIF(w.total_capacity_m3, 0) * 100 >= w.critical_threshold_pct
                 THEN 'CRITICAL'
-            WHEN COALESCE(SUM(p.volume_m3 * s.quantity_on_hand), 0) / NULLIF(w.total_capacity_m3, 0) * 100 >= w.alert_threshold_pct
+            WHEN (COALESCE(pv.vol, 0) + COALESCE(mv.vol, 0)) / NULLIF(w.total_capacity_m3, 0) * 100 >= w.alert_threshold_pct
                 THEN 'WARNING'
             ELSE 'OK'
         END AS status
     FROM warehouses w
-        LEFT JOIN inventory_stock s ON s.warehouse_id = w.warehouse_id
-        LEFT JOIN products p ON p.product_id = s.product_id
-    WHERE w.is_active = TRUE
-    GROUP BY w.warehouse_id, w.code, w.name, w.total_capacity_m3, w.alert_threshold_pct, w.critical_threshold_pct;
+    LEFT JOIN (
+        SELECT s.warehouse_id, SUM(p.volume_m3 * s.quantity_on_hand) AS vol
+        FROM inventory_stock s
+        JOIN products p ON p.product_id = s.product_id
+        GROUP BY s.warehouse_id
+    ) pv ON pv.warehouse_id = w.warehouse_id
+    LEFT JOIN (
+        SELECT s.warehouse_id, SUM(r.volume_m3 * s.quantity_on_hand) AS vol
+        FROM material_stock s
+        JOIN raw_materials r ON r.material_id = s.material_id
+        GROUP BY s.warehouse_id
+    ) mv ON mv.warehouse_id = w.warehouse_id
+    WHERE w.is_active = TRUE;
 
 CREATE VIEW v_product_stock_summary AS
     SELECT p.product_id, p.sku, p.name, pc.name AS category, p.reorder_point, p.unit_of_measure,
