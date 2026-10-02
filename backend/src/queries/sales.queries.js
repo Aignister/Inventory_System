@@ -196,9 +196,6 @@ const createOrder = async (data, user_id) => {
     const order = orderResult.rows[0];
 
     for (const line of lines) {
-      // A5: una sola consulta trae el costo (para benefit_per_unit, ya
-      // corregido en un fix anterior) y la categoría actual del producto
-      // (snapshot histórico de esta línea de venta).
       const productResult = await client.query(
         `SELECT standard_cost, category_id FROM products WHERE product_id = $1`,
         [line.product_id]
