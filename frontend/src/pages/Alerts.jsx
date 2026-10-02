@@ -25,7 +25,6 @@ export default function Alerts() {
       const data = await getAlertRules();
       setRules(data.rules);
     } catch {
-      // silencioso — las reglas son secundarias a la vista principal
     }
   };
 
