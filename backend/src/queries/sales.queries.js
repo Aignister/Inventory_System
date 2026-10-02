@@ -38,6 +38,37 @@ const createCustomer = async (data) => {
   return result.rows[0];
 };
 
+const updateCustomer = async (customer_id, data) => {
+  const { name, email, phone, segment, city, state, country_code } = data;
+  const result = await pool.query(`
+    UPDATE customers SET
+      name         = $1,
+      email        = $2,
+      phone        = $3,
+      segment      = COALESCE($4, segment),
+      city         = $5,
+      state        = $6,
+      country_code = COALESCE($7, country_code)
+    WHERE customer_id = $8
+    RETURNING *
+  `, [
+    name, email || null, phone || null, segment || null,
+    city || null, state || null, country_code || null,
+    customer_id,
+  ]);
+  return result.rows[0];
+};
+
+const deleteCustomer = async (customer_id) => {
+  const result = await pool.query(`
+    UPDATE customers
+    SET is_active = false
+    WHERE customer_id = $1
+    RETURNING customer_id, name
+  `, [customer_id]);
+  return result.rows[0];
+};
+
 const getAllOrders = async ({ status, customer_id, date_from, date_to, limit = 100 } = {}) => {
   const conditions = [];
   const params = [];
@@ -104,9 +135,11 @@ const getOrderById = async (order_id) => {
       p.product_id,
       p.sku,
       p.name AS product_name,
-      p.unit_of_measure
+      p.unit_of_measure,
+      pc.name AS category_at_sale
     FROM sales_order_lines sol
     JOIN products p ON p.product_id = sol.product_id
+    LEFT JOIN product_categories pc ON pc.category_id = sol.category_id
     WHERE sol.order_id = $1
     ORDER BY p.name
   `, [order_id]);
@@ -119,6 +152,12 @@ const createOrder = async (data, user_id) => {
     customer_id, channel, order_date, promised_date,
     shipping_mode, warehouse_id, notes, lines,
   } = data;
+
+  const productIds = lines.map((l) => l.product_id);
+  const hasDuplicates = new Set(productIds).size !== productIds.length;
+  if (hasDuplicates) {
+    throw { status: 400, message: 'No se puede repetir el mismo producto en más de una línea de la orden' };
+  }
 
   const client = await pool.connect();
 
@@ -157,21 +196,34 @@ const createOrder = async (data, user_id) => {
     const order = orderResult.rows[0];
 
     for (const line of lines) {
-      const lineTotal = line.quantity_ordered * line.unit_price * (1 - (line.discount_pct || 0));
+      // A5: una sola consulta trae el costo (para benefit_per_unit, ya
+      // corregido en un fix anterior) y la categoría actual del producto
+      // (snapshot histórico de esta línea de venta).
+      const productResult = await client.query(
+        `SELECT standard_cost, category_id FROM products WHERE product_id = $1`,
+        [line.product_id]
+      );
+      if (!productResult.rows[0]) {
+        await client.query('ROLLBACK');
+        throw { status: 400, message: `El producto especificado no existe` };
+      }
+      const { standard_cost, category_id } = productResult.rows[0];
+
       await client.query(`
         INSERT INTO sales_order_lines (
           line_id, order_id, product_id,
           quantity_ordered, quantity_delivered,
-          unit_price, discount_pct, benefit_per_unit
+          unit_price, discount_pct, benefit_per_unit, category_id
         ) VALUES (
           gen_random_uuid(), $1, $2,
-          $3, 0, $4, $5, $6
+          $3, 0, $4, $5, $6, $7
         )
       `, [
         order.order_id, line.product_id,
         line.quantity_ordered, line.unit_price,
         line.discount_pct || 0,
-        line.unit_price - (line.standard_cost || 0),
+        line.unit_price - parseFloat(standard_cost),
+        category_id,
       ]);
     }
 
@@ -197,7 +249,6 @@ const updateOrderStatus = async (order_id, status) => {
     SET
       status     = $1,
       updated_at = NOW(),
-      -- Si la orden se entrega, registra la fecha real
       delivered_date = CASE WHEN $1 = 'DELIVERED' THEN CURRENT_DATE ELSE delivered_date END,
       shipped_date   = CASE WHEN $1 = 'SHIPPED'   THEN CURRENT_DATE ELSE shipped_date END
     WHERE order_id = $2
@@ -207,6 +258,6 @@ const updateOrderStatus = async (order_id, status) => {
 };
 
 module.exports = {
-  getAllCustomers, createCustomer,
+  getAllCustomers, createCustomer, updateCustomer, deleteCustomer,
   getAllOrders, getOrderById, createOrder, updateOrderStatus,
 };
