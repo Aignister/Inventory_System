@@ -13,9 +13,9 @@ import { ProductFormModal } from '../components/modals/ProductFormModal';
 import { ProductDetailModal } from '../components/modals/ProductDetailModal';
 
 const STATUS_OPTIONS = [
-  { value: '', label: 'Todos los estados' },
-  { value: 'OK', label: 'OK' },
-  { value: 'LOW_STOCK', label: 'Stock bajo' },
+  { value: '',             label: 'Todos los estados' },
+  { value: 'OK',           label: 'OK' },
+  { value: 'LOW_STOCK',    label: 'Stock bajo' },
   { value: 'OUT_OF_STOCK', label: 'Sin stock' },
 ];
 
