@@ -48,6 +48,9 @@ const createMovement = async (req, res) => {
     res.status(201).json({ message: 'Movimiento registrado', movement });
 
   } catch (err) {
+    if (err.code === '23514') {
+      return res.status(400).json({ error: 'La operación dejaría el stock en negativo, no permitido' });
+    }
     if (err.status) {
       return res.status(err.status).json({ error: err.message });
     }
