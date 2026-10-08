@@ -1,161 +1,118 @@
 const pool = require('../config/db');
+const { OPEN_ALERT_STATUSES } = require('../constants/alerts');
 
-const getSystemAlerts = async ({ status, severity, limit = 50 } = {}) => {
+const buildWhere = (f) => {
   const conditions = [];
   const params = [];
-  let i = 1;
+  const add = (sql, value) => { params.push(value); conditions.push(sql.replace('?', `$${params.length}`)); };
 
-  if (status)   { conditions.push(`sa.status = $${i++}`);   params.push(status); }
-  if (severity) { conditions.push(`sa.severity = $${i++}`); params.push(severity); }
+  if (f.status === 'OPEN') add('sa.status = ANY(?::text[])', OPEN_ALERT_STATUSES);
+  else if (f.status)       add('sa.status = ?', f.status);
+  if (f.severity)     add('sa.severity = ?', f.severity);
+  if (f.alert_type)   add('sa.alert_type = ?', f.alert_type);
+  if (f.entity_type)  add('sa.entity_type = ?', f.entity_type);
+  if (f.warehouse_id) add('sa.warehouse_id = ?::uuid', f.warehouse_id);
+  if (f.date_from)    add('sa.triggered_at >= ?::date', f.date_from);
+  if (f.date_to)      add('sa.triggered_at < (?::date + 1)', f.date_to);
+  if (f.search) {
+    params.push(`%${f.search}%`);
+    const n = params.length;
+    conditions.push(`(sa.title ILIKE $${n} OR sa.message ILIKE $${n} OR sa.entity_label ILIKE $${n})`);
+  }
+  return { where: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', params };
+};
 
-  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-  params.push(limit);
+const ORDER = `
+  ORDER BY (sa.status = 'RESOLVED'),
+           CASE sa.severity WHEN 'CRITICAL' THEN 0 WHEN 'WARNING' THEN 1 ELSE 2 END,
+           sa.triggered_at DESC
+`;
 
-  const result = await pool.query(`
-    SELECT
-      sa.*,
-      w.name AS warehouse_name,
-      u.first_name || ' ' || u.last_name AS acknowledged_by_name
-    FROM system_alerts sa
-    LEFT JOIN warehouses w ON w.warehouse_id = sa.warehouse_id
-    LEFT JOIN users u ON u.user_id = sa.acknowledged_by
-    ${where}
-    ORDER BY sa.triggered_at DESC
-    LIMIT $${i}
-  `, params);
-  return result.rows;
+const getAlerts = async (filters = {}, { limit = 25, offset = 0 } = {}) => {
+  const { where, params } = buildWhere(filters);
+  const [rows, count] = await Promise.all([
+    pool.query(`
+      SELECT
+        sa.*,
+        w.name AS warehouse_name,
+        u.first_name || ' ' || u.last_name AS acknowledged_by_name,
+        r.name AS rule_name
+      FROM system_alerts sa
+      LEFT JOIN warehouses  w ON w.warehouse_id = sa.warehouse_id
+      LEFT JOIN users       u ON u.user_id = sa.acknowledged_by
+      LEFT JOIN alert_rules r ON r.rule_id = sa.rule_id
+      ${where}
+      ${ORDER}
+      LIMIT ${Number(limit)} OFFSET ${Number(offset)}
+    `, params),
+    pool.query(`SELECT COUNT(*) AS total FROM system_alerts sa ${where}`, params),
+  ]);
+  return { alerts: rows.rows, total: Number(count.rows[0].total) };
+};
+
+const getAlertSummary = async () => {
+  const [bySeverity, byType] = await Promise.all([
+    pool.query(`
+      SELECT
+        COUNT(*) AS open_total,
+        COUNT(*) FILTER (WHERE status = 'PENDING') AS pending,
+        COUNT(*) FILTER (WHERE severity = 'CRITICAL') AS critical,
+        COUNT(*) FILTER (WHERE severity = 'WARNING')  AS warning,
+        COUNT(*) FILTER (WHERE severity = 'INFO')     AS info,
+        COUNT(*) FILTER (WHERE status = 'PENDING' AND severity = 'CRITICAL') AS pending_critical
+      FROM system_alerts WHERE status = ANY($1::text[])
+    `, [OPEN_ALERT_STATUSES]),
+    pool.query(`
+      SELECT alert_type, COUNT(*) AS n FROM system_alerts
+      WHERE status = ANY($1::text[]) GROUP BY alert_type
+    `, [OPEN_ALERT_STATUSES]),
+  ]);
+  const s = bySeverity.rows[0];
+  return {
+    open_total: Number(s.open_total), pending: Number(s.pending),
+    critical: Number(s.critical), warning: Number(s.warning), info: Number(s.info),
+    pending_critical: Number(s.pending_critical),
+    by_type: Object.fromEntries(byType.rows.map((r) => [r.alert_type, Number(r.n)])),
+  };
 };
 
 const getSystemAlertById = async (alert_id) => {
-  const result = await pool.query(`SELECT * FROM system_alerts WHERE alert_id = $1`, [alert_id]);
+  const result = await pool.query(`SELECT * FROM system_alerts WHERE alert_id = $1::uuid`, [alert_id]);
   return result.rows[0];
 };
 
-const acknowledgeAlert = async (alert_id, user_id) => {
+const acknowledgeAlerts = async (alert_ids, user_id) => {
   const result = await pool.query(`
-    UPDATE system_alerts
-    SET
-      status          = 'ACKNOWLEDGED',
-      acknowledged_by = $1,
-      acknowledged_at = NOW()
-    WHERE alert_id = $2 AND status = 'PENDING'
-    RETURNING *
-  `, [user_id, alert_id]);
-  return result.rows[0];
-};
-
-const resolveAlert = async (alert_id) => {
-  const result = await pool.query(`
-    UPDATE system_alerts
-    SET status = 'RESOLVED', resolved_at = NOW()
-    WHERE alert_id = $1
-    RETURNING *
-  `, [alert_id]);
-  return result.rows[0];
-};
-
-const getWarehouseOccupancyStatuses = async () => {
-  const result = await pool.query(`
-    SELECT
-      warehouse_id,
-      code,
-      name,
-      occupancy_pct,
-      alert_threshold_pct,
-      critical_threshold_pct,
-      status
-    FROM v_warehouse_occupancy
-  `);
+    UPDATE system_alerts SET status = 'ACKNOWLEDGED', acknowledged_by = $1, acknowledged_at = NOW()
+    WHERE alert_id = ANY($2::uuid[]) AND status = 'PENDING'
+    RETURNING alert_id
+  `, [user_id, alert_ids]);
   return result.rows;
 };
 
-const findOpenSystemAlert = async (entity_id) => {
-  const result = await pool.query(`
-    SELECT alert_id, severity
-    FROM system_alerts
-    WHERE entity_id = $1 AND alert_type = 'SYSTEM' AND status IN ('PENDING', 'ACKNOWLEDGED')
-    ORDER BY triggered_at DESC
-    LIMIT 1
-  `, [entity_id]);
-  return result.rows[0];
-};
+const RULE_SELECT = `
+  SELECT ar.*,
+    u.first_name || ' ' || u.last_name AS created_by_name,
+    COALESCE(p.sku || ' — ' || p.name, r.sku || ' — ' || r.name, w.code || ' — ' || w.name) AS entity_label,
+    (SELECT COUNT(*) FROM system_alerts sa WHERE sa.rule_id = ar.rule_id AND sa.status = ANY($1::text[])) AS open_alerts
+  FROM alert_rules ar
+  JOIN users u ON u.user_id = ar.created_by
+  LEFT JOIN products      p ON ar.entity_type = 'PRODUCT'   AND p.product_id   = ar.entity_id
+  LEFT JOIN raw_materials r ON ar.entity_type = 'MATERIAL'  AND r.material_id  = ar.entity_id
+  LEFT JOIN warehouses    w ON ar.entity_type = 'WAREHOUSE' AND w.warehouse_id = ar.entity_id
+`;
 
-const createSystemAlert = async ({ entity_id, warehouse_id, severity, title, message, metric_value, threshold_value }) => {
+const getAlertRules = async ({ includeInactive = false } = {}) => {
   const result = await pool.query(`
-    INSERT INTO system_alerts (
-      alert_id, alert_type, severity,
-      entity_type, entity_id, warehouse_id,
-      title, message, metric_value, threshold_value
-    ) VALUES (
-      gen_random_uuid(), 'SYSTEM', $1,
-      'WAREHOUSE', $2, $3,
-      $4, $5, $6, $7
-    )
-    RETURNING *
-  `, [severity, entity_id, warehouse_id, title, message, metric_value, threshold_value]);
-  return result.rows[0];
-};
-
-const getAlertRules = async () => {
-  const result = await pool.query(`
-    SELECT ar.*,
-      u.first_name || ' ' || u.last_name AS created_by_name
-    FROM alert_rules ar
-    JOIN users u ON u.user_id = ar.created_by
-    WHERE ar.is_active = true
-    ORDER BY ar.name
-  `);
+    ${RULE_SELECT}
+    WHERE ($2::boolean OR ar.is_active = true)
+    ORDER BY ar.is_active DESC, ar.name
+  `, [OPEN_ALERT_STATUSES, includeInactive]);
   return result.rows;
 };
 
-const createAlertRule = async (data, user_id) => {
-  const { name, description, entity_type, entity_id, metric, operator, threshold_value, notify_email } = data;
-  const result = await pool.query(`
-    INSERT INTO alert_rules (
-      rule_id, created_by, name, description,
-      entity_type, entity_id, metric, operator,
-      threshold_value, notify_email
-    ) VALUES (
-      gen_random_uuid(), $1, $2, $3,
-      $4, $5, $6, $7, $8, $9
-    )
-    RETURNING *
-  `, [
-    user_id, name, description || null,
-    entity_type, entity_id || null, metric, operator,
-    threshold_value, notify_email || false,
-  ]);
-  return result.rows[0];
-};
-
-const updateAlertRule = async (rule_id, data) => {
-  const { name, description, entity_type, entity_id, metric, operator, threshold_value, notify_email } = data;
-  const result = await pool.query(`
-    UPDATE alert_rules SET
-      name             = $1,
-      description      = $2,
-      entity_type      = COALESCE($3, entity_type),
-      entity_id        = $4,
-      metric           = COALESCE($5, metric),
-      operator         = COALESCE($6, operator),
-      threshold_value  = COALESCE($7, threshold_value),
-      notify_email     = COALESCE($8, notify_email)
-    WHERE rule_id = $9
-    RETURNING *
-  `, [
-    name, description || null, entity_type || null, entity_id || null,
-    metric || null, operator || null, threshold_value ?? null, notify_email ?? null,
-    rule_id,
-  ]);
-  return result.rows[0];
-};
-
-const deactivateAlertRule = async (rule_id) => {
-  const result = await pool.query(`
-    UPDATE alert_rules SET is_active = false
-    WHERE rule_id = $1
-    RETURNING rule_id, name
-  `, [rule_id]);
+const getAlertRuleById = async (rule_id) => {
+  const result = await pool.query(`${RULE_SELECT} WHERE ar.rule_id = $2::uuid`, [OPEN_ALERT_STATUSES, rule_id]);
   return result.rows[0];
 };
 
@@ -183,11 +140,7 @@ const getAIRecommendations = async ({ status = 'PENDING' } = {}) => {
 const resolveRecommendation = async (rec_id, { status, resolution_notes }, user_id) => {
   const result = await pool.query(`
     UPDATE ai_recommendations
-    SET
-      status           = $1,
-      resolution_notes = $2,
-      resolved_by      = $3,
-      resolved_at      = NOW()
+    SET status = $1, resolution_notes = $2, resolved_by = $3, resolved_at = NOW()
     WHERE rec_id = $4
     RETURNING *
   `, [status, resolution_notes || null, user_id, rec_id]);
@@ -195,17 +148,7 @@ const resolveRecommendation = async (rec_id, { status, resolution_notes }, user_
 };
 
 module.exports = {
-  getSystemAlerts,
-  getSystemAlertById,
-  acknowledgeAlert,
-  resolveAlert,
-  getWarehouseOccupancyStatuses,
-  findOpenSystemAlert,
-  createSystemAlert,
-  getAlertRules,
-  createAlertRule,
-  updateAlertRule,
-  deactivateAlertRule,
-  getAIRecommendations,
-  resolveRecommendation,
+  getAlerts, getAlertSummary, getSystemAlertById, acknowledgeAlerts,
+  getAlertRules, getAlertRuleById,
+  getAIRecommendations, resolveRecommendation,
 };
