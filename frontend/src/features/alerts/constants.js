@@ -1,32 +1,32 @@
 export const ALERT_TYPE_LABELS = {
-  OUT_OF_STOCK: 'Sin stock',
-  LOW_STOCK: 'Stock bajo',
-  OVERSTOCK: 'Sobrestock',
-  SLOW_MOVING: 'Sin rotación',
+  OUT_OF_STOCK:   'Sin stock',
+  LOW_STOCK:      'Stock bajo',
+  OVERSTOCK:      'Sobrestock',
+  SLOW_MOVING:    'Sin rotación',
   WAREHOUSE_FULL: 'Almacén lleno',
-  ORDER_LATE: 'Orden atrasada',
-  CUSTOM: 'Regla propia',
+  ORDER_LATE:     'Orden atrasada',
+  CUSTOM:         'Regla propia',
 };
 
 export const ENTITY_LABELS = {
-  PRODUCT: 'Producto',
-  MATERIAL: 'Material',
-  WAREHOUSE: 'Almacén',
+  PRODUCT:     'Producto',
+  MATERIAL:    'Material',
+  WAREHOUSE:   'Almacén',
   SALES_ORDER: 'Orden de venta',
 };
 
 export const ENTITY_PLURALS = { PRODUCT: 'productos', MATERIAL: 'materiales', WAREHOUSE: 'almacenes' };
 
 export const entityPath = (type, id) => ({
-  PRODUCT: `/products/${id}`,
-  MATERIAL: `/materials/${id}`,
-  WAREHOUSE: `/warehouses/${id}`,
+  PRODUCT:     `/products/${id}`,
+  MATERIAL:    `/materials/${id}`,
+  WAREHOUSE:   `/warehouses/${id}`,
   SALES_ORDER: `/sales/${id}`,
 }[type]);
 
 export const SEVERITY_OPTIONS = [
-  { value: 'INFO', label: 'Informativa' },
-  { value: 'WARNING', label: 'Alerta' },
+  { value: 'INFO',     label: 'Informativa' },
+  { value: 'WARNING',  label: 'Alerta' },
   { value: 'CRITICAL', label: 'Crítica' },
 ];
 
