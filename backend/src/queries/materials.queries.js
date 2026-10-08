@@ -1,12 +1,66 @@
 const pool = require('../config/db');
 
-const getAllMaterials = async ({ search } = {}) => {
-  const conditions = ['r.is_active = true'];
-  const params = [];
+const STOCK_LATERALS = `
+  LEFT JOIN LATERAL (
+    SELECT
+      SUM(quantity_on_hand)   AS total_stock,
+      SUM(quantity_available) AS total_available,
+      SUM(quantity_reserved)  AS total_reserved,
+      COUNT(*) FILTER (WHERE quantity_on_hand > 0) AS warehouses_count
+    FROM material_stock WHERE material_id = r.material_id
+  ) s ON true
+  LEFT JOIN LATERAL (
+    SELECT
+      MAX(moved_at) FILTER (WHERE movement_type = 'ISSUE')   AS last_issue_at,
+      MAX(moved_at) FILTER (WHERE movement_type = 'RECEIPT') AS last_receipt_at
+    FROM inventory_movements WHERE material_id = r.material_id
+  ) m ON true
+`;
 
+const STOCK_COLUMNS = `
+  COALESCE(s.total_stock, 0)      AS total_stock,
+  COALESCE(s.total_available, 0)  AS total_available,
+  COALESCE(s.total_reserved, 0)   AS total_reserved,
+  COALESCE(s.warehouses_count, 0) AS warehouses_count,
+  EXTRACT(DAY FROM NOW() - m.last_issue_at)                             AS days_since_last_issue,
+  EXTRACT(DAY FROM NOW() - COALESCE(m.last_issue_at, m.last_receipt_at)) AS days_idle,
+  CASE
+    WHEN COALESCE(s.total_stock, 0) <= 0 THEN 'OUT_OF_STOCK'
+    WHEN COALESCE(s.total_available, 0) <= r.reorder_point THEN 'LOW_STOCK'
+    ELSE 'OK'
+  END AS stock_status,
+  (r.reorder_quantity > 0 AND COALESCE(s.total_stock, 0) > r.reorder_point + 2 * r.reorder_quantity) AS is_overstock
+`;
+
+const getAllMaterials = async ({ search, supplierId, status, idleDays, includeInactive = false } = {}) => {
+  const conditions = [];
+  const params = [];
+  let i = 1;
+
+  if (!includeInactive) conditions.push('r.is_active = true');
   if (search) {
-    conditions.push(`(r.name ILIKE $1 OR r.sku ILIKE $1)`);
+    conditions.push(`(r.name ILIKE $${i} OR r.sku ILIKE $${i})`);
     params.push(`%${search}%`);
+    i++;
+  }
+  if (supplierId) {
+    conditions.push(`EXISTS (SELECT 1 FROM material_suppliers x WHERE x.material_id = r.material_id AND x.supplier_id = $${i}::uuid)`);
+    params.push(supplierId);
+    i++;
+  }
+  if (status === 'OVERSTOCK') {
+    conditions.push('(r.reorder_quantity > 0 AND COALESCE(s.total_stock, 0) > r.reorder_point + 2 * r.reorder_quantity)');
+  } else if (status === 'OUT_OF_STOCK') {
+    conditions.push('COALESCE(s.total_stock, 0) <= 0');
+  } else if (status === 'LOW_STOCK') {
+    conditions.push('(COALESCE(s.total_stock, 0) > 0 AND COALESCE(s.total_available, 0) <= r.reorder_point)');
+  } else if (status === 'OK') {
+    conditions.push('(COALESCE(s.total_stock, 0) > 0 AND COALESCE(s.total_available, 0) > r.reorder_point)');
+  }
+  if (idleDays > 0) {
+    conditions.push(`COALESCE(s.total_stock, 0) > 0 AND EXTRACT(DAY FROM NOW() - COALESCE(m.last_issue_at, m.last_receipt_at)) > $${i}`);
+    params.push(idleDays);
+    i++;
   }
 
   const result = await pool.query(`
@@ -20,219 +74,177 @@ const getAllMaterials = async ({ search } = {}) => {
       r.reorder_quantity,
       r.lead_time_days,
       r.lead_time_variance,
-      sup.name AS preferred_supplier,
-      COALESCE(SUM(ms.quantity_on_hand), 0)  AS total_stock,
-      COALESCE(SUM(ms.quantity_available), 0) AS total_available,
-      CASE
-        WHEN COALESCE(SUM(ms.quantity_on_hand), 0) <= 0
-          THEN 'OUT_OF_STOCK'
-        WHEN COALESCE(SUM(ms.quantity_on_hand), 0) <= r.reorder_point
-          THEN 'LOW_STOCK'
-        ELSE 'OK'
-      END AS stock_status
+      r.is_active,
+      pref.supplier_id AS preferred_supplier_id,
+      pref.name        AS preferred_supplier,
+      (SELECT COUNT(*) FROM material_suppliers x WHERE x.material_id = r.material_id) AS suppliers_count,
+      ${STOCK_COLUMNS}
     FROM raw_materials r
-    LEFT JOIN material_stock ms ON ms.material_id = r.material_id
-    LEFT JOIN material_suppliers msup
-      ON msup.material_id = r.material_id AND msup.is_preferred = true
-    LEFT JOIN suppliers sup ON sup.supplier_id = msup.supplier_id
-    WHERE ${conditions.join(' AND ')}
-    GROUP BY r.material_id, sup.name
-    ORDER BY r.name
+    ${STOCK_LATERALS}
+    LEFT JOIN LATERAL (
+      SELECT sp.supplier_id, sp.name
+      FROM material_suppliers ms JOIN suppliers sp ON sp.supplier_id = ms.supplier_id
+      WHERE ms.material_id = r.material_id AND ms.is_preferred = true
+    ) pref ON true
+    ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
+    ORDER BY r.is_active DESC, r.name
   `, params);
   return result.rows;
 };
 
 const getMaterialById = async (material_id) => {
   const result = await pool.query(`
-    SELECT r.*,
-      COALESCE(SUM(ms.quantity_on_hand), 0)  AS total_stock,
-      COALESCE(SUM(ms.quantity_available), 0) AS total_available
+    SELECT r.*, ${STOCK_COLUMNS}
     FROM raw_materials r
-    LEFT JOIN material_stock ms ON ms.material_id = r.material_id
+    ${STOCK_LATERALS}
     WHERE r.material_id = $1
-    GROUP BY r.material_id
   `, [material_id]);
   return result.rows[0];
 };
 
-const createMaterial = async (data) => {
-  const {
-    sku, name, description, unit_of_measure,
-    unit_cost, reorder_point, reorder_quantity,
-    lead_time_days, lead_time_variance,
-    weight_kg, volume_m3,
-  } = data;
-
-  const result = await pool.query(`
-    INSERT INTO raw_materials (
-      material_id, sku, name, description, unit_of_measure,
-      unit_cost, reorder_point, reorder_quantity,
-      lead_time_days, lead_time_variance, weight_kg, volume_m3
-    ) VALUES (
-      gen_random_uuid(), $1, $2, $3, $4,
-      $5, $6, $7, $8, $9, $10, $11
-    )
-    RETURNING *
-  `, [
-    sku, name, description || null, unit_of_measure || 'PZA',
-    unit_cost || 0, reorder_point || 0, reorder_quantity || 0,
-    lead_time_days || 0, lead_time_variance || 0,
-    weight_kg || null, volume_m3 || null,
-  ]);
-  return result.rows[0];
-};
-
-const updateMaterial = async (material_id, data) => {
-  const {
-    name, description, unit_of_measure, unit_cost,
-    reorder_point, reorder_quantity, lead_time_days, lead_time_variance,
-    weight_kg, volume_m3,
-  } = data;
-
-  const result = await pool.query(`
-    UPDATE raw_materials SET
-      name               = $1,
-      description        = $2,
-      unit_of_measure    = COALESCE($3, unit_of_measure),
-      unit_cost          = COALESCE($4, unit_cost),
-      reorder_point      = COALESCE($5, reorder_point),
-      reorder_quantity   = COALESCE($6, reorder_quantity),
-      lead_time_days     = COALESCE($7, lead_time_days),
-      lead_time_variance = COALESCE($8, lead_time_variance),
-      weight_kg          = $9,
-      volume_m3          = $10,
-      updated_at         = NOW()
-    WHERE material_id = $11
-    RETURNING *
-  `, [
-    name, description || null, unit_of_measure ?? null, unit_cost ?? null,
-    reorder_point ?? null, reorder_quantity ?? null, lead_time_days ?? null, lead_time_variance ?? null,
-    weight_kg ?? null, volume_m3 ?? null,
-    material_id,
-  ]);
-  return result.rows[0];
-};
-
-const deleteMaterial = async (material_id) => {
-  const result = await pool.query(`
-    UPDATE raw_materials
-    SET is_active = false, updated_at = NOW()
-    WHERE material_id = $1
-    RETURNING material_id, name
-  `, [material_id]);
-  return result.rows[0];
-};
-
-const addBOMItem = async ({ product_id, material_id, quantity_required, unit_of_measure }) => {
-  const result = await pool.query(`
-    INSERT INTO bill_of_materials (
-      bom_id, product_id, material_id, quantity_required, unit_of_measure
-    ) VALUES (
-      gen_random_uuid(), $1, $2, $3, $4
-    )
-    ON CONFLICT (product_id, material_id)
-    DO UPDATE SET quantity_required = $3, unit_of_measure = $4
-    RETURNING *
-  `, [product_id, material_id, quantity_required, unit_of_measure]);
-  return result.rows[0];
-};
-
-const removeBOMItem = async (bom_id) => {
-  const result = await pool.query(`
-    DELETE FROM bill_of_materials
-    WHERE bom_id = $1
-    RETURNING bom_id
-  `, [bom_id]);
-  return result.rows[0];
-};
-
-const getAllSuppliers = async () => {
+const getMaterialStockByWarehouse = async (material_id) => {
   const result = await pool.query(`
     SELECT
-      s.*,
-      COUNT(ms.material_id) AS materials_count
-    FROM suppliers s
-    LEFT JOIN material_suppliers ms ON ms.supplier_id = s.supplier_id
-    WHERE s.is_active = true
-    GROUP BY s.supplier_id
-    ORDER BY s.name
-  `);
+      s.stock_id,
+      w.warehouse_id,
+      w.code,
+      w.name AS warehouse,
+      s.quantity_on_hand,
+      s.quantity_reserved,
+      s.quantity_available,
+      s.last_updated,
+      s.quantity_on_hand * r.volume_m3  AS occupied_volume_m3,
+      s.quantity_on_hand * r.unit_cost  AS stock_value
+    FROM material_stock s
+    JOIN warehouses w     ON w.warehouse_id = s.warehouse_id
+    JOIN raw_materials r  ON r.material_id  = s.material_id
+    WHERE s.material_id = $1 AND s.quantity_on_hand > 0
+    ORDER BY s.quantity_on_hand DESC
+  `, [material_id]);
   return result.rows;
 };
 
-const createSupplier = async (data) => {
-  const {
-    code, name, contact_name, email, phone,
-    address, city, state, country_code,
-  } = data;
-
+const getMaterialMovements = async (material_id, { limit = 50 } = {}) => {
   const result = await pool.query(`
-    INSERT INTO suppliers (
-      supplier_id, code, name, contact_name, email, phone,
-      address, city, state, country_code
-    ) VALUES (
-      gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9
-    )
-    RETURNING *
-  `, [
-    code, name, contact_name || null, email || null, phone || null,
-    address || null, city || null, state || null, country_code || 'MX',
-  ]);
+    SELECT
+      m.movement_id,
+      m.movement_type,
+      m.reason_code,
+      m.quantity,
+      m.balance_after,
+      m.balance_after_dest,
+      m.unit_cost_at_time,
+      m.reference_type,
+      m.moved_at,
+      w.name   AS warehouse,
+      wd.name  AS warehouse_dest,
+      u.first_name || ' ' || u.last_name AS moved_by
+    FROM inventory_movements m
+    JOIN warehouses w ON w.warehouse_id = m.warehouse_id
+    LEFT JOIN warehouses wd ON wd.warehouse_id = m.warehouse_dest_id
+    LEFT JOIN users u ON u.user_id = m.moved_by
+    WHERE m.material_id = $1
+    ORDER BY m.moved_at DESC
+    LIMIT $2
+  `, [material_id, limit]);
+  return result.rows;
+};
+
+const getMaterialUsage = async (material_id) => {
+  const result = await pool.query(`
+    SELECT
+      b.bom_id,
+      b.quantity_required,
+      b.unit_of_measure,
+      p.product_id,
+      p.sku,
+      p.name,
+      p.is_active
+    FROM bill_of_materials b
+    JOIN products p ON p.product_id = b.product_id
+    WHERE b.material_id = $1
+    ORDER BY p.is_active DESC, p.name
+  `, [material_id]);
+  return result.rows;
+};
+
+const getMaterialSuppliers = async (material_id) => {
+  const result = await pool.query(`
+    SELECT
+      s.supplier_id,
+      s.code,
+      s.name,
+      s.contact_name,
+      s.email,
+      s.phone,
+      s.is_active,
+      s.quality_score,
+      s.on_time_delivery_rate,
+      ms.is_preferred,
+      ms.unit_cost,
+      ms.lead_time_days
+    FROM material_suppliers ms
+    JOIN suppliers s ON s.supplier_id = ms.supplier_id
+    WHERE ms.material_id = $1
+    ORDER BY ms.is_preferred DESC, s.name
+  `, [material_id]);
+  return result.rows;
+};
+
+const SUPPLIER_SELECT = `
+  SELECT
+    s.*,
+    (SELECT COUNT(*) FROM material_suppliers ms JOIN raw_materials r ON r.material_id = ms.material_id
+      WHERE ms.supplier_id = s.supplier_id AND r.is_active = true) AS materials_count,
+    (SELECT COUNT(*) FROM material_suppliers ms JOIN raw_materials r ON r.material_id = ms.material_id
+      WHERE ms.supplier_id = s.supplier_id AND ms.is_preferred = true AND r.is_active = true) AS preferred_count,
+    -- Qué surte cada proveedor (materiales activos), para mostrarlo sin consultas extra.
+    COALESCE((
+      SELECT json_agg(json_build_object(
+               'material_id', r.material_id, 'sku', r.sku, 'name', r.name, 'unit_of_measure', r.unit_of_measure,
+               'is_preferred', ms.is_preferred, 'unit_cost', ms.unit_cost, 'lead_time_days', ms.lead_time_days
+             ) ORDER BY ms.is_preferred DESC, r.name)
+      FROM material_suppliers ms JOIN raw_materials r ON r.material_id = ms.material_id
+      WHERE ms.supplier_id = s.supplier_id AND r.is_active = true
+    ), '[]'::json) AS materials
+  FROM suppliers s
+`;
+
+const getAllSuppliers = async ({ includeInactive = false } = {}) => {
+  const result = await pool.query(`
+    ${SUPPLIER_SELECT}
+    WHERE ($1::boolean OR s.is_active = true)
+    ORDER BY s.is_active DESC, s.name
+  `, [includeInactive]);
+  return result.rows;
+};
+
+const getSupplierById = async (supplier_id) => {
+  const result = await pool.query(`${SUPPLIER_SELECT} WHERE s.supplier_id = $1`, [supplier_id]);
   return result.rows[0];
 };
 
-const updateSupplier = async (supplier_id, data) => {
-  const {
-    name, contact_name, email, phone,
-    address, city, state, country_code,
-    quality_score, on_time_delivery_rate, defect_rate,
-  } = data;
-
+const getSupplierMaterials = async (supplier_id) => {
   const result = await pool.query(`
-    UPDATE suppliers SET
-      name                   = $1,
-      contact_name           = $2,
-      email                  = $3,
-      phone                  = $4,
-      address                = $5,
-      city                   = $6,
-      state                  = $7,
-      country_code           = COALESCE($8, country_code),
-      quality_score          = COALESCE($9, quality_score),
-      on_time_delivery_rate  = COALESCE($10, on_time_delivery_rate),
-      defect_rate            = COALESCE($11, defect_rate),
-      updated_at             = NOW()
-    WHERE supplier_id = $12
-    RETURNING *
-  `, [
-    name, contact_name || null, email || null, phone || null,
-    address || null, city || null, state || null, country_code || null,
-    quality_score ?? null, on_time_delivery_rate ?? null, defect_rate ?? null,
-    supplier_id,
-  ]);
-  return result.rows[0];
-};
-
-const deleteSupplier = async (supplier_id) => {
-  const result = await pool.query(`
-    UPDATE suppliers
-    SET is_active = false, updated_at = NOW()
-    WHERE supplier_id = $1
-    RETURNING supplier_id, name
+    SELECT
+      r.material_id, r.sku, r.name, r.unit_of_measure, r.is_active,
+      ms.is_preferred, ms.unit_cost, ms.lead_time_days
+    FROM material_suppliers ms
+    JOIN raw_materials r ON r.material_id = ms.material_id
+    WHERE ms.supplier_id = $1
+    ORDER BY ms.is_preferred DESC, r.name
   `, [supplier_id]);
-  return result.rows[0];
+  return result.rows;
 };
 
 module.exports = {
   getAllMaterials,
   getMaterialById,
-  createMaterial,
-  updateMaterial,
-  deleteMaterial,
-  addBOMItem,
-  removeBOMItem,
+  getMaterialStockByWarehouse,
+  getMaterialMovements,
+  getMaterialUsage,
+  getMaterialSuppliers,
   getAllSuppliers,
-  createSupplier,
-  updateSupplier,
-  deleteSupplier,
+  getSupplierById,
+  getSupplierMaterials,
 };
