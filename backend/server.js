@@ -3,7 +3,7 @@ const cors    = require('cors');
 require('dotenv').config();
 
 const pool                  = require('./src/config/db');
-const { startAlertService } = require('./src/services/alert.service');
+const { startAlertService, requestEvaluation } = require('./src/services/alert.service');
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
@@ -11,9 +11,18 @@ const PORT = process.env.PORT || 3000;
 app.use(cors({
   origin:      process.env.FRONTEND_URL || 'http://localhost:5173',
   credentials: true,
+  exposedHeaders: ['Content-Disposition'],
 }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+const ALERT_RELEVANT = /^\/(products|materials|warehouses|movements|sales)(\/|$)|^\/alerts\/rules/;
+app.use('/api', (req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && ALERT_RELEVANT.test(req.path)) {
+    res.on('finish', () => { if (res.statusCode < 400) requestEvaluation(); });
+  }
+  next();
+});
 
 app.use('/api/auth',       require('./src/routes/auth.routes'));
 app.use('/api/products',   require('./src/routes/products.routes'));
