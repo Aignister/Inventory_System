@@ -1,13 +1,42 @@
 const q = require('../queries/materials.queries');
+const service = require('../services/materials.service');
+const productsService = require('../services/products.service');
+const { getHistory } = require('../services/audit.service');
+
+const handleError = (res, err, fallback) => {
+  if (err.status) return res.status(err.status).json({ error: err.message });
+  if (err.code === '23505') {
+    if (err.constraint === 'suppliers_code_key') return res.status(409).json({ error: 'Ya existe un proveedor con ese código' });
+    return res.status(409).json({ error: 'Ya existe un material con ese SKU' });
+  }
+  if (err.code === '22003') {
+    return res.status(400).json({
+      error: 'Uno de los valores numéricos excede el máximo permitido (ej. volumen máximo: 99.999999 m³, peso máximo: 99999.999 kg)',
+    });
+  }
+  console.error(`${fallback}:`, err.message);
+  return res.status(500).json({ error: fallback });
+};
+
+const parseStatusBody = (req, res) => {
+  const { is_active } = req.body;
+  if (typeof is_active !== 'boolean') {
+    res.status(400).json({ error: 'is_active (true/false) es requerido' });
+    return null;
+  }
+  return is_active;
+};
 
 const getMaterials = async (req, res) => {
   try {
-    const { search } = req.query;
-    const materials = await q.getAllMaterials({ search });
+    const { search, supplier_id, status, idle_days, include_inactive } = req.query;
+    const materials = await q.getAllMaterials({
+      search, supplierId: supplier_id, status, idleDays: parseInt(idle_days) || 0,
+      includeInactive: include_inactive === 'true',
+    });
     res.json({ materials, total: materials.length });
   } catch (err) {
-    console.error('getMaterials:', err.message);
-    res.status(500).json({ error: 'Error al obtener materiales' });
+    handleError(res, err, 'Error al obtener materiales');
   }
 };
 
@@ -17,157 +46,176 @@ const getMaterial = async (req, res) => {
     if (!material) return res.status(404).json({ error: 'Material no encontrado' });
     res.json({ material });
   } catch (err) {
-    console.error('getMaterial:', err.message);
-    res.status(500).json({ error: 'Error al obtener material' });
+    handleError(res, err, 'Error al obtener material');
   }
 };
 
 const createMaterial = async (req, res) => {
   try {
-    const { sku, name } = req.body;
-
-    const missing = [];
-    if (!sku) missing.push('SKU');
-    if (!name) missing.push('nombre');
-    if (missing.length > 0) {
-      return res.status(400).json({
-        error: `Campos requeridos faltantes: ${missing.join(', ')}`,
-      });
-    }
-
-    const material = await q.createMaterial(req.body);
+    const material = await service.createMaterial(req.body, req.user.user_id);
     res.status(201).json({ message: 'Material creado', material });
   } catch (err) {
-    if (err.code === '23505') {
-      return res.status(409).json({ error: 'Ya existe un material con ese SKU' });
-    }
-    if (err.code === '22003') {
-      return res.status(400).json({
-        error: 'Uno de los valores numéricos excede el máximo permitido (ej. volumen máximo: 99.999999 m³, peso máximo: 99999.999 kg)',
-      });
-    }
-    console.error('createMaterial:', err.message);
-    res.status(500).json({ error: 'Error al crear material' });
+    handleError(res, err, 'Error al crear material');
   }
 };
 
 const updateMaterial = async (req, res) => {
   try {
-    const material = await q.updateMaterial(req.params.id, req.body);
+    const material = await service.updateMaterial(req.params.id, req.body, req.user.user_id);
     if (!material) return res.status(404).json({ error: 'Material no encontrado' });
     res.json({ message: 'Material actualizado', material });
   } catch (err) {
-    if (err.code === '22003') {
-      return res.status(400).json({
-        error: 'Uno de los valores numéricos excede el máximo permitido (ej. volumen máximo: 99.999999 m³, peso máximo: 99999.999 kg)',
-      });
-    }
-    if (err.code === '23505' && err.constraint === 'uq_material_suppliers_preferred') {
-      return res.status(409).json({
-      error: 'Este material ya tiene un proveedor preferido. Quita la preferencia del actual antes de asignar uno nuevo.',
-      });
-    }
-    console.error('updateMaterial:', err.message);
-    res.status(500).json({ error: 'Error al actualizar material' });
+    handleError(res, err, 'Error al actualizar material');
   }
 };
 
-const deleteMaterial = async (req, res) => {
+const setMaterialStatus = async (req, res) => {
   try {
-    const material = await q.deleteMaterial(req.params.id);
+    const isActive = parseStatusBody(req, res);
+    if (isActive === null) return;
+    const material = await service.setMaterialActive(req.params.id, isActive, req.user.user_id);
     if (!material) return res.status(404).json({ error: 'Material no encontrado' });
-    res.json({ message: `Material "${material.name}" desactivado` });
+    res.json({ message: isActive ? 'Material reactivado' : 'Material desactivado', material });
   } catch (err) {
-    console.error('deleteMaterial:', err.message);
-    res.status(500).json({ error: 'Error al desactivar material' });
+    handleError(res, err, 'Error al cambiar el estado del material');
+  }
+};
+
+const getMaterialStock = async (req, res) => {
+  try {
+    res.json({ stock: await q.getMaterialStockByWarehouse(req.params.id) });
+  } catch (err) {
+    handleError(res, err, 'Error al obtener existencias del material');
+  }
+};
+
+const getMaterialMovements = async (req, res) => {
+  try {
+    res.json({ movements: await q.getMaterialMovements(req.params.id, { limit: parseInt(req.query.limit) || 50 }) });
+  } catch (err) {
+    handleError(res, err, 'Error al obtener movimientos del material');
+  }
+};
+
+const getMaterialUsage = async (req, res) => {
+  try {
+    res.json({ usage: await q.getMaterialUsage(req.params.id) });
+  } catch (err) {
+    handleError(res, err, 'Error al obtener los productos que usan el material');
+  }
+};
+
+const getMaterialHistory = async (req, res) => {
+  try {
+    res.json({ history: await getHistory('MATERIAL', req.params.id, { limit: parseInt(req.query.limit) || 100 }) });
+  } catch (err) {
+    handleError(res, err, 'Error al obtener el historial del material');
+  }
+};
+
+const getMaterialSuppliers = async (req, res) => {
+  try {
+    res.json({ suppliers: await q.getMaterialSuppliers(req.params.id) });
+  } catch (err) {
+    handleError(res, err, 'Error al obtener los proveedores del material');
+  }
+};
+
+const linkSupplier = async (req, res) => {
+  try {
+    const link = await service.linkSupplier(req.params.id, req.params.supplierId, req.body, req.user.user_id);
+    res.json({ message: 'Proveedor vinculado', link });
+  } catch (err) {
+    handleError(res, err, 'Error al vincular el proveedor');
+  }
+};
+
+const unlinkSupplier = async (req, res) => {
+  try {
+    const link = await service.unlinkSupplier(req.params.id, req.params.supplierId, req.user.user_id);
+    if (!link) return res.status(404).json({ error: 'El material no tiene vinculado a ese proveedor' });
+    res.json({ message: 'Proveedor desvinculado' });
+  } catch (err) {
+    handleError(res, err, 'Error al desvincular el proveedor');
   }
 };
 
 const addBOMItem = async (req, res) => {
   try {
-    const { product_id, material_id, quantity_required, unit_of_measure } = req.body;
+    const { product_id, material_id, quantity_required } = req.body;
     if (!product_id || !material_id || !quantity_required) {
       return res.status(400).json({ error: 'product_id, material_id y quantity_required son requeridos' });
     }
-    const item = await q.addBOMItem({ product_id, material_id, quantity_required, unit_of_measure });
+    const item = await productsService.addBomItem({ product_id, material_id, quantity_required }, req.user.user_id);
     res.status(201).json({ message: 'Item BOM agregado', item });
   } catch (err) {
-    if (err.code === '23503') {
-      return res.status(400).json({ error: 'El producto o material especificado no existe' });
-    }
-    console.error('addBOMItem:', err.message);
-    res.status(500).json({ error: 'Error al agregar item al BOM' });
+    handleError(res, err, 'Error al agregar item al BOM');
   }
 };
 
 const removeBOMItem = async (req, res) => {
   try {
-    const item = await q.removeBOMItem(req.params.bom_id);
+    const item = await productsService.removeBomItem(req.params.bom_id, req.user.user_id);
     if (!item) return res.status(404).json({ error: 'Item BOM no encontrado' });
     res.json({ message: 'Item BOM eliminado' });
   } catch (err) {
-    console.error('removeBOMItem:', err.message);
-    res.status(500).json({ error: 'Error al eliminar item del BOM' });
+    handleError(res, err, 'Error al eliminar item del BOM');
   }
 };
 
 const getSuppliers = async (req, res) => {
   try {
-    const suppliers = await q.getAllSuppliers();
-    res.json({ suppliers });
+    res.json({ suppliers: await q.getAllSuppliers({ includeInactive: req.query.include_inactive === 'true' }) });
   } catch (err) {
-    console.error('getSuppliers:', err.message);
-    res.status(500).json({ error: 'Error al obtener proveedores' });
+    handleError(res, err, 'Error al obtener proveedores');
+  }
+};
+
+const getSupplier = async (req, res) => {
+  try {
+    const supplier = await q.getSupplierById(req.params.id);
+    if (!supplier) return res.status(404).json({ error: 'Proveedor no encontrado' });
+    res.json({ supplier, materials: await q.getSupplierMaterials(req.params.id) });
+  } catch (err) {
+    handleError(res, err, 'Error al obtener proveedor');
   }
 };
 
 const createSupplier = async (req, res) => {
   try {
-    const { code, name } = req.body;
-    const missing = [];
-    if (!code) missing.push('código');
-    if (!name) missing.push('nombre');
-    if (missing.length > 0) {
-      return res.status(400).json({ error: `Campos requeridos faltantes: ${missing.join(', ')}` });
-    }
-    const supplier = await q.createSupplier(req.body);
+    const supplier = await service.createSupplier(req.body, req.user.user_id);
     res.status(201).json({ message: 'Proveedor creado', supplier });
   } catch (err) {
-    if (err.code === '23505') {
-      return res.status(409).json({ error: 'Ya existe un proveedor con ese código' });
-    }
-    console.error('createSupplier:', err.message);
-    res.status(500).json({ error: 'Error al crear proveedor' });
+    handleError(res, err, 'Error al crear proveedor');
   }
 };
 
 const updateSupplier = async (req, res) => {
   try {
-    const { name } = req.body;
-    if (!name) return res.status(400).json({ error: 'El nombre es requerido' });
-
-    const supplier = await q.updateSupplier(req.params.id, req.body);
+    const supplier = await service.updateSupplier(req.params.id, req.body, req.user.user_id);
     if (!supplier) return res.status(404).json({ error: 'Proveedor no encontrado' });
     res.json({ message: 'Proveedor actualizado', supplier });
   } catch (err) {
-    console.error('updateSupplier:', err.message);
-    res.status(500).json({ error: 'Error al actualizar proveedor' });
+    handleError(res, err, 'Error al actualizar proveedor');
   }
 };
 
-const deleteSupplier = async (req, res) => {
+const setSupplierStatus = async (req, res) => {
   try {
-    const supplier = await q.deleteSupplier(req.params.id);
+    const isActive = parseStatusBody(req, res);
+    if (isActive === null) return;
+    const supplier = await service.setSupplierActive(req.params.id, isActive, req.user.user_id);
     if (!supplier) return res.status(404).json({ error: 'Proveedor no encontrado' });
-    res.json({ message: `Proveedor "${supplier.name}" desactivado` });
+    res.json({ message: isActive ? 'Proveedor reactivado' : 'Proveedor desactivado', supplier });
   } catch (err) {
-    console.error('deleteSupplier:', err.message);
-    res.status(500).json({ error: 'Error al desactivar proveedor' });
+    handleError(res, err, 'Error al cambiar el estado del proveedor');
   }
 };
 
 module.exports = {
-  getMaterials, getMaterial, createMaterial, updateMaterial, deleteMaterial,
+  getMaterials, getMaterial, createMaterial, updateMaterial, setMaterialStatus,
+  getMaterialStock, getMaterialMovements, getMaterialUsage, getMaterialHistory,
+  getMaterialSuppliers, linkSupplier, unlinkSupplier,
   addBOMItem, removeBOMItem,
-  getSuppliers, createSupplier, updateSupplier, deleteSupplier,
+  getSuppliers, getSupplier, createSupplier, updateSupplier, setSupplierStatus,
 };
