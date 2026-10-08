@@ -12,7 +12,6 @@ const EMPTY_FORM = {
   alert_threshold_pct: '80', critical_threshold_pct: '95',
 };
 
-// state: null (cerrado) | { mode: 'create' } | { mode: 'edit', warehouse }
 export function WarehouseFormModal({ state, onClose, onSaved }) {
   const isEdit = state?.mode === 'edit';
   const [form, setForm] = useState(EMPTY_FORM);
