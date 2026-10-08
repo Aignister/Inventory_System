@@ -1,291 +1,148 @@
 const pool = require('../config/db');
+const { INBOUND_TYPES, OUTBOUND_TYPES } = require('../constants/movements');
 
-const getAllMovements = async ({ product_id, warehouse_id, movement_type, date_from, date_to, limit = 100 } = {}) => {
+const inList = (types) => types.map((t) => `'${t}'`).join(', ');
+
+const FROM = `
+  FROM inventory_movements m
+  LEFT JOIN products           p  ON p.product_id    = m.product_id
+  LEFT JOIN raw_materials      r  ON r.material_id   = m.material_id
+  LEFT JOIN product_categories pc ON pc.category_id  = m.category_id
+  JOIN      warehouses         w  ON w.warehouse_id  = m.warehouse_id
+  LEFT JOIN warehouses         wd ON wd.warehouse_id = m.warehouse_dest_id
+  LEFT JOIN users              u  ON u.user_id       = m.moved_by
+  LEFT JOIN sales_orders       so ON so.order_id     = m.reference_id AND m.reference_type = 'SALE'
+`;
+
+const SELECT = `
+  SELECT
+    m.movement_id,
+    m.movement_type,
+    m.reason_code,
+    m.quantity,
+    m.balance_after,
+    m.balance_after_dest,
+    m.unit_cost_at_time,
+    m.quantity * COALESCE(m.unit_cost_at_time, 0) AS value,
+    m.reference_type,
+    m.reference_id,
+    so.order_number AS reference_label,
+    m.document_number,
+    m.moved_at,
+    m.notes,
+    m.product_id,
+    m.material_id,
+    p.name         AS product_name,
+    p.sku          AS product_sku,
+    r.name         AS material_name,
+    r.sku          AS material_sku,
+    COALESCE(p.unit_of_measure, r.unit_of_measure) AS unit_of_measure,
+    pc.name        AS category_at_movement,
+    m.warehouse_id,
+    w.name         AS warehouse,
+    w.code         AS warehouse_code,
+    m.warehouse_dest_id,
+    wd.name        AS warehouse_dest,
+    u.first_name || ' ' || u.last_name AS moved_by
+`;
+
+const buildWhere = (f) => {
   const conditions = [];
   const params = [];
-  let i = 1;
+  const add = (sql, value) => { params.push(value); conditions.push(sql.replace('?', `$${params.length}`)); };
 
-  if (product_id)    { conditions.push(`m.product_id = $${i++}`);    params.push(product_id); }
-  if (warehouse_id)  { conditions.push(`m.warehouse_id = $${i++}`);  params.push(warehouse_id); }
-  if (movement_type) { conditions.push(`m.movement_type = $${i++}`); params.push(movement_type); }
-  if (date_from)     { conditions.push(`m.moved_at >= $${i++}`);     params.push(date_from); }
-  if (date_to)       { conditions.push(`m.moved_at <= $${i++}`);     params.push(date_to); }
+  if (f.product_id)    add('m.product_id = ?::uuid', f.product_id);
+  if (f.material_id)   add('m.material_id = ?::uuid', f.material_id);
+  if (f.item_kind === 'product')  conditions.push('m.product_id IS NOT NULL');
+  if (f.item_kind === 'material') conditions.push('m.material_id IS NOT NULL');
+  if (f.warehouse_id) {
+    params.push(f.warehouse_id);
+    conditions.push(`(m.warehouse_id = $${params.length}::uuid OR m.warehouse_dest_id = $${params.length}::uuid)`);
+  }
+  if (f.movement_type)  add('m.movement_type = ?', f.movement_type);
+  if (f.reason_code)    add('m.reason_code = ?', f.reason_code);
+  if (f.reference_type) add('m.reference_type = ?', f.reference_type);
+  if (f.date_from)      add('m.moved_at >= ?::date', f.date_from);
+  if (f.date_to)        add('m.moved_at < (?::date + 1)', f.date_to);
+  if (f.search) {
+    params.push(`%${f.search}%`);
+    const n = params.length;
+    conditions.push(`(p.name ILIKE $${n} OR p.sku ILIKE $${n} OR r.name ILIKE $${n} OR r.sku ILIKE $${n} OR m.document_number ILIKE $${n} OR so.order_number ILIKE $${n})`);
+  }
 
-  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-  params.push(limit);
+  return { where: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', params };
+};
 
+const getAllMovements = async (filters = {}, { limit = 50, offset = 0 } = {}) => {
+  const { where, params } = buildWhere(filters);
+
+  const [rows, summary] = await Promise.all([
+    pool.query(`
+      ${SELECT}
+      ${FROM}
+      ${where}
+      ORDER BY m.moved_at DESC, m.movement_id
+      LIMIT ${Number(limit)} OFFSET ${Number(offset)}
+    `, params),
+    pool.query(`
+      SELECT
+        COUNT(*) AS total,
+        COALESCE(SUM(m.quantity * COALESCE(m.unit_cost_at_time, 0)) FILTER (WHERE m.movement_type IN (${inList(INBOUND_TYPES)})), 0)  AS inbound_value,
+        COALESCE(SUM(m.quantity * COALESCE(m.unit_cost_at_time, 0)) FILTER (WHERE m.movement_type IN (${inList(OUTBOUND_TYPES)})), 0) AS outbound_value,
+        COUNT(*) FILTER (WHERE m.movement_type IN ('ADJUSTMENT_IN', 'ADJUSTMENT_OUT')) AS adjustments,
+        COUNT(*) FILTER (WHERE m.movement_type = 'TRANSFER') AS transfers
+      ${FROM}
+      ${where}
+    `, params),
+  ]);
+
+  const s = summary.rows[0];
+  return {
+    movements: rows.rows,
+    total: Number(s.total),
+    summary: {
+      inbound_value: Number(s.inbound_value),
+      outbound_value: Number(s.outbound_value),
+      adjustments: Number(s.adjustments),
+      transfers: Number(s.transfers),
+    },
+  };
+};
+
+const getMovementsForExport = async (filters = {}, max = 20000) => {
+  const { where, params } = buildWhere(filters);
   const result = await pool.query(`
-    SELECT
-      m.movement_id,
-      m.movement_type,
-      m.quantity,
-      m.unit_cost_at_time,
-      m.reference_type,
-      m.reference_id,
-      m.moved_at,
-      m.notes,
-      p.name         AS product_name,
-      p.sku          AS product_sku,
-      r.name         AS material_name,
-      r.sku          AS material_sku,
-      pc.name        AS category_at_movement,
-      w.name         AS warehouse,
-      w.code         AS warehouse_code,
-      wd.name        AS warehouse_dest,
-      u.first_name || ' ' || u.last_name AS moved_by
-    FROM inventory_movements m
-    LEFT JOIN products          p  ON p.product_id    = m.product_id
-    LEFT JOIN raw_materials     r  ON r.material_id   = m.material_id
-    LEFT JOIN product_categories pc ON pc.category_id  = m.category_id
-    JOIN      warehouses        w  ON w.warehouse_id  = m.warehouse_id
-    LEFT JOIN warehouses        wd ON wd.warehouse_id = m.warehouse_dest_id
-    LEFT JOIN users             u  ON u.user_id       = m.moved_by
+    ${SELECT}
+    ${FROM}
     ${where}
-    ORDER BY m.moved_at DESC
-    LIMIT $${i}
+    ORDER BY m.moved_at DESC, m.movement_id
+    LIMIT ${Number(max)}
   `, params);
   return result.rows;
 };
 
-const assertWarehouseCapacity = async (client, warehouseId, volumePerUnit, incomingQuantity) => {
-  if (!volumePerUnit || volumePerUnit <= 0) return;
+const getMovementById = async (movement_id) => {
+  const one = await pool.query(`${SELECT} ${FROM} WHERE m.movement_id = $1::uuid`, [movement_id]);
+  const movement = one.rows[0];
+  if (!movement) return null;
 
-  const result = await client.query(`
-    SELECT
-      w.total_capacity_m3,
-      COALESCE((
-        SELECT SUM(p.volume_m3 * s.quantity_on_hand)
-        FROM inventory_stock s JOIN products p ON p.product_id = s.product_id
-        WHERE s.warehouse_id = w.warehouse_id
-      ), 0)
-      +
-      COALESCE((
-        SELECT SUM(r.volume_m3 * s.quantity_on_hand)
-        FROM material_stock s JOIN raw_materials r ON r.material_id = s.material_id
-        WHERE s.warehouse_id = w.warehouse_id
-      ), 0) AS occupied_volume_m3
-    FROM warehouses w
-    WHERE w.warehouse_id = $1
-  `, [warehouseId]);
-
-  const row = result.rows[0];
-  const totalCapacity    = parseFloat(row.total_capacity_m3);
-  const occupied         = parseFloat(row.occupied_volume_m3);
-  const incomingVolume   = volumePerUnit * incomingQuantity;
-  const projected        = occupied + incomingVolume;
-
-  if (projected > totalCapacity) {
-    throw {
-      status: 400,
-      message: `Capacidad insuficiente en el almacén destino. Capacidad total: ${totalCapacity.toFixed(3)} m³, ` +
-        `ocupado actual: ${occupied.toFixed(3)} m³, este movimiento requiere ${incomingVolume.toFixed(3)} m³ adicionales.`,
-    };
+  let related = [];
+  if (movement.reference_id && ['TRANSFER', 'PRODUCTION'].includes(movement.reference_type)) {
+    const rel = await pool.query(`
+      ${SELECT} ${FROM}
+      WHERE m.movement_id <> $1::uuid AND (m.reference_id = $2::uuid OR m.movement_id = $2::uuid)
+      ORDER BY m.moved_at, m.movement_id
+    `, [movement_id, movement.reference_id]);
+    related = rel.rows;
+  } else if (movement.reference_type === 'PRODUCTION') {
+    const rel = await pool.query(`
+      ${SELECT} ${FROM}
+      WHERE m.reference_id = $1::uuid AND m.movement_id <> $1::uuid
+      ORDER BY m.moved_at, m.movement_id
+    `, [movement_id]);
+    related = rel.rows;
   }
+  return { movement, related };
 };
 
-const createMovement = async (data, user_id) => {
-  const {
-    product_id, material_id, warehouse_id, warehouse_dest_id,
-    movement_type, quantity, unit_cost_at_time,
-    reference_type, reference_id, notes,
-  } = data;
-
-  const client = await pool.connect();
-
-  try {
-    await client.query('BEGIN');
-
-    const warehouseIds = warehouse_dest_id ? [warehouse_id, warehouse_dest_id] : [warehouse_id];
-    await client.query(
-      `SELECT warehouse_id FROM warehouses WHERE warehouse_id = ANY($1::uuid[]) FOR UPDATE`,
-      [warehouseIds]
-    );
-
-    const isProduct = !!product_id;
-    const itemId    = isProduct ? product_id : material_id;
-
-    const entersWarehouse =
-      movement_type  === 'ENTRY' ||
-      movement_type  === 'TRANSFER' ||
-      (movement_type === 'RETURN' && isProduct);
-
-    let volumePerUnit = null;
-    let categoryId = null;
-
-    if (isProduct) {
-      const productInfoResult = await client.query(
-        `SELECT volume_m3, category_id FROM products WHERE product_id = $1`,
-        [itemId]
-      );
-      const info = productInfoResult.rows[0];
-      categoryId = info?.category_id || null;
-      if (entersWarehouse) {
-        volumePerUnit = info?.volume_m3 ? parseFloat(info.volume_m3) : null;
-      }
-    } else if (entersWarehouse) {
-      const volResult = await client.query(
-        `SELECT volume_m3 FROM raw_materials WHERE material_id = $1`,
-        [itemId]
-      );
-      volumePerUnit = volResult.rows[0]?.volume_m3 ? parseFloat(volResult.rows[0].volume_m3) : null;
-    }
-
-    if (movement_type === 'ENTRY' || (movement_type === 'RETURN' && isProduct)) {
-      await assertWarehouseCapacity(client, warehouse_id, volumePerUnit, quantity);
-    }
-    if (movement_type === 'TRANSFER' && warehouse_dest_id) {
-      await assertWarehouseCapacity(client, warehouse_dest_id, volumePerUnit, quantity);
-    }
-
-    if (movement_type === 'RETURN' && isProduct) {
-      const returnableResult = await client.query(`
-        SELECT
-          COALESCE(SUM(CASE WHEN movement_type = 'EXIT' THEN quantity ELSE 0 END), 0) -
-          COALESCE(SUM(CASE WHEN movement_type = 'RETURN' THEN quantity ELSE 0 END), 0) AS returnable
-        FROM inventory_movements
-        WHERE product_id = $1 AND warehouse_id = $2
-      `, [itemId, warehouse_id]);
-      const returnable = parseFloat(returnableResult.rows[0]?.returnable || 0);
-      if (parseFloat(quantity) > returnable) {
-        await client.query('ROLLBACK');
-        throw {
-          status: 400,
-          message: `No se puede devolver más de lo vendido y pendiente de devolución en este almacén. Disponible para devolución: ${returnable}`,
-        };
-      }
-    }
-
-    const movResult = await client.query(`
-      INSERT INTO inventory_movements (
-        movement_id, product_id, material_id, warehouse_id, warehouse_dest_id,
-        movement_type, quantity, unit_cost_at_time, category_id,
-        reference_type, reference_id, moved_at, moved_by, notes
-      ) VALUES (
-        gen_random_uuid(), $1, $2, $3, $4,
-        $5, $6, $7, $8,
-        $9, $10, NOW(), $11, $12
-      )
-      RETURNING *
-    `, [
-      product_id || null, material_id || null, warehouse_id, warehouse_dest_id || null,
-      movement_type, quantity, unit_cost_at_time || null, categoryId,
-      reference_type || 'MANUAL', reference_id || null, user_id, notes || null,
-    ]);
-
-    const movement = movResult.rows[0];
-
-    const incrementStock = async (warehouseId, qty) => {
-      if (isProduct) {
-        await client.query(`
-          INSERT INTO inventory_stock (product_id, warehouse_id, quantity_on_hand, last_entry_at)
-          VALUES ($1, $2, $3, NOW())
-          ON CONFLICT (product_id, warehouse_id)
-          DO UPDATE SET
-            quantity_on_hand = inventory_stock.quantity_on_hand + $3,
-            last_entry_at    = NOW(),
-            last_updated     = NOW()
-        `, [itemId, warehouseId, qty]);
-      } else {
-        await client.query(`
-          INSERT INTO material_stock (material_id, warehouse_id, quantity_on_hand, last_updated)
-          VALUES ($1, $2, $3, NOW())
-          ON CONFLICT (material_id, warehouse_id)
-          DO UPDATE SET
-            quantity_on_hand = material_stock.quantity_on_hand + $3,
-            last_updated     = NOW()
-        `, [itemId, warehouseId, qty]);
-      }
-    };
-
-    const decrementStock = async (warehouseId, qty) => {
-      if (isProduct) {
-        await client.query(`
-          UPDATE inventory_stock SET
-            quantity_on_hand = quantity_on_hand - $1,
-            last_exit_at     = NOW(),
-            last_updated     = NOW()
-          WHERE product_id   = $2 AND warehouse_id = $3
-        `, [qty, itemId, warehouseId]);
-      } else {
-        await client.query(`
-          UPDATE material_stock SET
-            quantity_on_hand = quantity_on_hand - $1,
-            last_updated     = NOW()
-          WHERE material_id  = $2 AND warehouse_id = $3
-        `, [qty, itemId, warehouseId]);
-      }
-    };
-
-    const getAvailable = async (warehouseId) => {
-      const table  = isProduct ? 'inventory_stock' : 'material_stock';
-      const col    = isProduct ? 'product_id' : 'material_id';
-      const result = await client.query(`
-        SELECT quantity_available FROM ${table}
-        WHERE ${col} = $1 AND warehouse_id = $2
-      `, [itemId, warehouseId]);
-      return result.rows[0]?.quantity_available || 0;
-    };
-
-    if (movement_type === 'ENTRY') {
-      await incrementStock(warehouse_id, quantity);
-
-    } else if (movement_type === 'EXIT') {
-      const available = await getAvailable(warehouse_id);
-      if (parseFloat(available) < parseFloat(quantity)) {
-        await client.query('ROLLBACK');
-        throw { status: 400, message: `Stock insuficiente. Disponible: ${available}` };
-      }
-      await decrementStock(warehouse_id, quantity);
-
-    } else if (movement_type === 'RETURN') {
-      if (isProduct) {
-        await incrementStock(warehouse_id, quantity);
-      } else {
-        const available = await getAvailable(warehouse_id);
-        if (parseFloat(available) < parseFloat(quantity)) {
-          await client.query('ROLLBACK');
-          throw { status: 400, message: `Stock insuficiente. Disponible: ${available}` };
-        }
-        await decrementStock(warehouse_id, quantity);
-      }
-
-    } else if (movement_type === 'TRANSFER') {
-      if (!warehouse_dest_id) {
-        await client.query('ROLLBACK');
-        throw { status: 400, message: 'warehouse_dest_id es requerido para transferencias' };
-      }
-
-      const available = await getAvailable(warehouse_id);
-      if (parseFloat(available) < parseFloat(quantity)) {
-        await client.query('ROLLBACK');
-        throw { status: 400, message: `Stock insuficiente en el almacén origen. Disponible: ${available}` };
-      }
-
-      await decrementStock(warehouse_id, quantity);
-      await incrementStock(warehouse_dest_id, quantity);
-
-    } else if (movement_type === 'ADJUSTMENT') {
-      const table = isProduct ? 'inventory_stock' : 'material_stock';
-      const col   = isProduct ? 'product_id' : 'material_id';
-      await client.query(`
-        INSERT INTO ${table} (${col}, warehouse_id, quantity_on_hand, last_updated)
-        VALUES ($1, $2, $3, NOW())
-        ON CONFLICT (${col}, warehouse_id)
-        DO UPDATE SET
-          quantity_on_hand = $3,
-          last_updated     = NOW()
-      `, [itemId, warehouse_id, quantity]);
-    }
-
-    await client.query('COMMIT');
-    return movement;
-
-  } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
-  } finally {
-    client.release();
-  }
-};
-
-module.exports = { getAllMovements, createMovement };
+module.exports = { getAllMovements, getMovementsForExport, getMovementById };
