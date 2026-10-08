@@ -1,4 +1,5 @@
-import { NavLink, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Warehouse, Package, Boxes,
   ArrowLeftRight, ShoppingCart, Bell, LogOut,
@@ -15,8 +16,24 @@ const NAV_ITEMS = [
   { to: '/alerts',       label: 'Alertas',     icon: Bell },
 ];
 
+const SUMMARY_REFRESH_MS = 60 * 1000;
+
 export const Sidebar = () => {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const [alerts, setAlerts] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => apiFetch('/alerts/summary')
+      .then((d) => { if (!cancelled) setAlerts(d.summary); })
+      .catch(() => {});
+    load();
+    const id = setInterval(load, SUMMARY_REFRESH_MS);
+    window.addEventListener('alerts:changed', load);
+    return () => { cancelled = true; clearInterval(id); window.removeEventListener('alerts:changed', load); };
+  }, [pathname]);
+
   const user = JSON.parse(localStorage.getItem('user') || 'null');
 
   const handleLogout = async () => {
@@ -55,7 +72,17 @@ export const Sidebar = () => {
                 `}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                {label}
+                <span className="flex-1">{label}</span>
+                {to === '/alerts' && alerts?.pending > 0 && (
+                  <span
+                    className={`min-w-5 rounded-full px-1.5 py-0.5 text-center text-[11px] font-semibold text-white ${
+                      alerts.pending_critical > 0 ? 'bg-danger' : 'bg-warning'
+                    }`}
+                    aria-label={`${alerts.pending} alertas pendientes`}
+                  >
+                    {alerts.pending > 99 ? '99+' : alerts.pending}
+                  </span>
+                )}
               </NavLink>
             </li>
           ))}
