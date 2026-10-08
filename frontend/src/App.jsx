@@ -1,12 +1,16 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Login from './pages/Login';
-import Dashboard from './pages/Dashboard';
-import Warehouses from './pages/Warehouses';
-import Products from './pages/Products';
-import Materials from './pages/Materials';
-import Movements from './pages/Movements';
-import Sales from './pages/Sales';
-import Alerts from './pages/Alerts';
+import Dashboard from './features/dashboard/pages/Dashboard';
+import Warehouses from './features/warehouses/pages/Warehouses';
+import WarehouseDetail from './features/warehouses/pages/WarehouseDetail';
+import Products from './features/products/pages/Products';
+import ProductDetail from './features/products/pages/ProductDetail';
+import Materials from './features/materials/pages/Materials';
+import MaterialDetail from './features/materials/pages/MaterialDetail';
+import Movements from './features/movements/pages/Movements';
+import Sales from './features/sales/pages/Sales';
+import SalesOrderDetail from './features/sales/pages/SalesOrderDetail';
+import Alerts from './features/alerts/pages/Alerts';
 import { AppLayout } from './components/layout/AppLayout';
 import { ProtectedRoute } from './components/layout/ProtectedRoute';
 
@@ -15,7 +19,6 @@ function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<Login />} />
-
         <Route
           element={
             <ProtectedRoute>
@@ -23,15 +26,18 @@ function App() {
             </ProtectedRoute>
           }
         >
-          <Route path="/dashboard"  element={<Dashboard />} />
-          <Route path="/warehouses" element={<Warehouses />} />
-          <Route path="/products"   element={<Products />} />
-          <Route path="/materials"  element={<Materials />} />
-          <Route path="/movements"  element={<Movements />} />
-          <Route path="/sales"      element={<Sales />} />
-          <Route path="/alerts"     element={<Alerts />} />
+          <Route path="/dashboard"      element={<Dashboard />} />
+          <Route path="/warehouses"     element={<Warehouses />} />
+          <Route path="/warehouses/:id" element={<WarehouseDetail />} />
+          <Route path="/products"       element={<Products />} />
+          <Route path="/products/:id"   element={<ProductDetail />} />
+          <Route path="/materials"      element={<Materials />} />
+          <Route path="/materials/:id"  element={<MaterialDetail />} />
+          <Route path="/movements"      element={<Movements />} />
+          <Route path="/sales"          element={<Sales />} />
+          <Route path="/sales/:id"      element={<SalesOrderDetail />} />
+          <Route path="/alerts"         element={<Alerts />} />
         </Route>
-
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
     </BrowserRouter>
