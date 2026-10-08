@@ -1,0 +1,3 @@
+const WAREHOUSE_TYPES = ['RAW_MATERIAL', 'FINISHED_GOODS', 'MIXED'];
+
+module.exports = { WAREHOUSE_TYPES };
