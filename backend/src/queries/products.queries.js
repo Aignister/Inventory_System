@@ -1,56 +1,30 @@
 const pool = require('../config/db');
 
-const getAllCategories = async () => {
+const getAllCategories = async ({ includeInactive = false } = {}) => {
   const result = await pool.query(`
     SELECT
       c.category_id,
       c.name,
       c.description,
-      p.name AS parent_name
+      c.is_active,
+      p.name AS parent_name,
+      (SELECT COUNT(*) FROM products pr WHERE pr.category_id = c.category_id AND pr.is_active = true) AS products_count
     FROM product_categories c
     LEFT JOIN product_categories p ON p.category_id = c.parent_id
-    ORDER BY c.name
-  `);
+    WHERE ($1::boolean OR c.is_active = true)
+    ORDER BY c.is_active DESC, c.name
+  `, [includeInactive]);
   return result.rows;
 };
 
-const createCategory = async ({ name, description, parent_id }) => {
-  const result = await pool.query(`
-    INSERT INTO product_categories (category_id, name, description, parent_id)
-    VALUES (gen_random_uuid(), $1, $2, $3)
-    RETURNING *
-  `, [name, description || null, parent_id || null]);
-  return result.rows[0];
-};
-
-const updateCategory = async (category_id, { name, description, parent_id }) => {
-  const result = await pool.query(`
-    UPDATE product_categories SET
-      name        = $1,
-      description = $2,
-      parent_id   = $3
-    WHERE category_id = $4
-    RETURNING *
-  `, [name, description || null, parent_id || null, category_id]);
-  return result.rows[0];
-};
-
-const deleteCategory = async (category_id) => {
-  const result = await pool.query(`
-    DELETE FROM product_categories
-    WHERE category_id = $1
-    RETURNING category_id, name
-  `, [category_id]);
-  return result.rows[0];
-};
-
-const getAllProducts = async ({ search, category_id, status } = {}) => {
-  const conditions = ['p.is_active = true'];
+const getAllProducts = async ({ search, category_id, status, idleDays, includeInactive = false } = {}) => {
+  const conditions = [];
   const params = [];
   let i = 1;
 
+  if (!includeInactive) conditions.push('p.is_active = true');
   if (search) {
-    conditions.push(`(p.name ILIKE $${i} OR p.sku ILIKE $${i})`);
+    conditions.push(`(p.name ILIKE $${i} OR p.sku ILIKE $${i} OR p.barcode ILIKE $${i})`);
     params.push(`%${search}%`);
     i++;
   }
@@ -59,9 +33,16 @@ const getAllProducts = async ({ search, category_id, status } = {}) => {
     params.push(category_id);
     i++;
   }
-  if (status) {
+  if (status === 'OVERSTOCK') {
+    conditions.push('v.is_overstock = true');
+  } else if (status) {
     conditions.push(`v.stock_status = $${i}`);
     params.push(status);
+    i++;
+  }
+  if (idleDays > 0) {
+    conditions.push(`v.total_stock > 0 AND v.days_idle > $${i}`);
+    params.push(idleDays);
     i++;
   }
 
@@ -82,15 +63,19 @@ const getAllProducts = async ({ search, category_id, status } = {}) => {
       p.weight_kg,
       p.is_active,
       c.name         AS category,
-      v.total_stock,
-      v.total_available,
+      c.is_active    AS category_active,
+      EXISTS (SELECT 1 FROM bill_of_materials b WHERE b.product_id = p.product_id) AS has_bom,
+      COALESCE(v.total_stock, 0)     AS total_stock,
+      COALESCE(v.total_available, 0) AS total_available,
       v.stock_status,
-      v.days_since_last_exit
+      COALESCE(v.is_overstock, false) AS is_overstock,
+      v.days_since_last_exit,
+      v.days_idle
     FROM products p
     JOIN product_categories c ON c.category_id = p.category_id
     LEFT JOIN v_product_stock_summary v ON v.product_id = p.product_id
-    WHERE ${conditions.join(' AND ')}
-    ORDER BY p.name
+    ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
+    ORDER BY p.is_active DESC, p.name
   `, params);
   return result.rows;
 };
@@ -99,81 +84,56 @@ const getProductById = async (product_id) => {
   const result = await pool.query(`
     SELECT
       p.*,
-      c.name AS category
+      c.name AS category,
+      c.is_active AS category_active,
+      COALESCE(s.total_stock, 0)      AS total_stock,
+      COALESCE(s.total_available, 0)  AS total_available,
+      COALESCE(s.total_reserved, 0)   AS total_reserved,
+      COALESCE(s.warehouses_count, 0) AS warehouses_count,
+      s.days_since_last_exit,
+      (p.reorder_quantity > 0 AND COALESCE(s.total_stock, 0) > p.reorder_point + 2 * p.reorder_quantity) AS is_overstock,
+      CASE
+        WHEN COALESCE(s.total_stock, 0) <= 0 THEN 'OUT_OF_STOCK'
+        WHEN COALESCE(s.total_available, 0) <= p.reorder_point THEN 'LOW_STOCK'
+        ELSE 'OK'
+      END AS stock_status
     FROM products p
     JOIN product_categories c ON c.category_id = p.category_id
+    LEFT JOIN LATERAL (
+      SELECT
+        SUM(quantity_on_hand)   AS total_stock,
+        SUM(quantity_available) AS total_available,
+        SUM(quantity_reserved)  AS total_reserved,
+        COUNT(*) FILTER (WHERE quantity_on_hand > 0) AS warehouses_count,
+        EXTRACT(DAY FROM NOW() - MAX(last_exit_at))  AS days_since_last_exit
+      FROM inventory_stock WHERE product_id = p.product_id
+    ) s ON true
     WHERE p.product_id = $1
   `, [product_id]);
   return result.rows[0];
 };
 
-const createProduct = async (data) => {
-  const {
-    sku, barcode, name, category_id, unit_of_measure,
-    standard_cost, list_price, weight_kg, volume_m3,
-    reorder_point, reorder_quantity, lead_time_days,
-  } = data;
-
+const getProductStockByWarehouse = async (product_id) => {
   const result = await pool.query(`
-    INSERT INTO products (
-      product_id, sku, barcode, name, category_id,
-      unit_of_measure, standard_cost, list_price,
-      weight_kg, volume_m3, reorder_point,
-      reorder_quantity, lead_time_days
-    ) VALUES (
-      gen_random_uuid(), $1, $2, $3, $4,
-      $5, $6, $7, $8, $9, $10, $11, $12
-    )
-    RETURNING *
-  `, [
-    sku, barcode || null, name, category_id,
-    unit_of_measure || 'PZA', standard_cost || 0, list_price || 0,
-    weight_kg || null, volume_m3 || null,
-    reorder_point || 0, reorder_quantity || 0, lead_time_days || 0,
-  ]);
-  return result.rows[0];
-};
-
-const updateProduct = async (product_id, data) => {
-  const {
-    name, barcode, category_id, unit_of_measure,
-    standard_cost, list_price, weight_kg, volume_m3,
-    reorder_point, reorder_quantity, lead_time_days,
-  } = data;
-
-  const result = await pool.query(`
-    UPDATE products SET
-      name              = $1,
-      barcode           = $2,
-      category_id       = $3,
-      unit_of_measure   = COALESCE($4, unit_of_measure),
-      standard_cost     = COALESCE($5, standard_cost),
-      list_price        = COALESCE($6, list_price),
-      weight_kg         = $7,
-      volume_m3         = $8,
-      reorder_point     = COALESCE($9, reorder_point),
-      reorder_quantity  = COALESCE($10, reorder_quantity),
-      lead_time_days    = COALESCE($11, lead_time_days),
-      updated_at        = NOW()
-    WHERE product_id = $12
-    RETURNING *
-  `, [
-    name, barcode || null, category_id, unit_of_measure ?? null,
-    standard_cost ?? null, list_price ?? null, weight_kg ?? null, volume_m3 ?? null,
-    reorder_point ?? null, reorder_quantity ?? null, lead_time_days ?? null,
-    product_id,
-  ]);
-  return result.rows[0];
-};
-
-const deleteProduct = async (product_id) => {
-  const result = await pool.query(`
-    UPDATE products
-    SET is_active = false, updated_at = NOW()
-    WHERE product_id = $1
-    RETURNING product_id, name
+    SELECT
+      s.stock_id,
+      w.warehouse_id,
+      w.code,
+      w.name AS warehouse,
+      s.quantity_on_hand,
+      s.quantity_reserved,
+      s.quantity_available,
+      s.last_entry_at,
+      s.last_exit_at,
+      s.quantity_on_hand * p.volume_m3     AS occupied_volume_m3,
+      s.quantity_on_hand * p.standard_cost AS stock_value
+    FROM inventory_stock s
+    JOIN warehouses w ON w.warehouse_id = s.warehouse_id
+    JOIN products p   ON p.product_id   = s.product_id
+    WHERE s.product_id = $1 AND s.quantity_on_hand > 0
+    ORDER BY s.quantity_on_hand DESC
   `, [product_id]);
-  return result.rows[0];
+  return result.rows;
 };
 
 const getProductMovements = async (product_id, { limit = 50 } = {}) => {
@@ -181,15 +141,20 @@ const getProductMovements = async (product_id, { limit = 50 } = {}) => {
     SELECT
       m.movement_id,
       m.movement_type,
+      m.reason_code,
       m.quantity,
+      m.balance_after,
+      m.balance_after_dest,
       m.unit_cost_at_time,
       m.reference_type,
       m.moved_at,
       w.name   AS warehouse,
+      wd.name  AS warehouse_dest,
       pc.name  AS category_at_movement,
       u.first_name || ' ' || u.last_name AS moved_by
     FROM inventory_movements m
     JOIN warehouses w ON w.warehouse_id = m.warehouse_id
+    LEFT JOIN warehouses wd ON wd.warehouse_id = m.warehouse_dest_id
     LEFT JOIN product_categories pc ON pc.category_id = m.category_id
     LEFT JOIN users u ON u.user_id = m.moved_by
     WHERE m.product_id = $1
@@ -219,14 +184,9 @@ const getProductBOM = async (product_id) => {
 
 module.exports = {
   getAllCategories,
-  createCategory,
-  updateCategory,
-  deleteCategory,
   getAllProducts,
   getProductById,
-  createProduct,
-  updateProduct,
-  deleteProduct,
+  getProductStockByWarehouse,
   getProductMovements,
   getProductBOM,
 };
