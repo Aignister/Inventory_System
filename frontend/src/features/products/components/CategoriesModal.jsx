@@ -7,7 +7,6 @@ import { IconButton } from '../../../components/ui/IconButton';
 import { createCategory, updateCategory, deleteCategory, setCategoryStatus } from '../../products/api/products';
 import { hasRole } from '../../../lib/session';
 
-// `categories` incluye las inactivas; el padre decide qué mostrar en sus selectores.
 export function CategoriesModal({ isOpen, onClose, categories, onChanged }) {
   const [form, setForm] = useState({ name: '', description: '' });
   const [error, setError] = useState('');
