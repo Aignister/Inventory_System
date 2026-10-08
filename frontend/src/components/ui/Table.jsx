@@ -4,6 +4,10 @@ export const Table = ({
   loading  = false,
   emptyMsg = 'Sin datos',
   keyField = 'id',
+  onRowClick,
+  sortKey,
+  sortDir = 'asc',
+  onSort,
 }) => {
   if (loading) {
     return (
@@ -32,7 +36,17 @@ export const Table = ({
                   ${col.className || ''}
                 `}
               >
-                {col.label}
+                {onSort && col.sortable ? (
+                  <button
+                    onClick={() => onSort(col.key)}
+                    className="inline-flex items-center gap-1 hover:text-text-primary"
+                  >
+                    {col.label}
+                    <span className={sortKey === col.key ? 'text-accent' : 'opacity-30'}>
+                      {sortKey === col.key && sortDir === 'desc' ? '▼' : '▲'}
+                    </span>
+                  </button>
+                ) : col.label}
               </th>
             ))}
           </tr>
@@ -48,7 +62,8 @@ export const Table = ({
             data.map((row, idx) => (
               <tr
                 key={row[keyField] || idx}
-                className="border-b border-bg-border last:border-0 hover:bg-bg-elevated/50 transition-colors"
+                onClick={onRowClick ? () => onRowClick(row) : undefined}
+                className={`border-b border-bg-border last:border-0 hover:bg-bg-elevated/50 transition-colors ${onRowClick ? 'cursor-pointer' : ''}`}
               >
                 {columns.map(col => (
                   <td
