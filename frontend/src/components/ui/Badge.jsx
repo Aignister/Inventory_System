@@ -1,9 +1,9 @@
 const VARIANTS = {
-  success: 'bg-emerald-500/10 text-emerald-400 ring-1 ring-emerald-500/20',
-  warning: 'bg-amber-500/10  text-amber-400  ring-1 ring-amber-500/20',
-  danger:  'bg-red-500/10    text-red-400    ring-1 ring-red-500/20',
-  info:    'bg-blue-500/10   text-blue-400   ring-1 ring-blue-500/20',
-  neutral: 'bg-slate-500/10  text-slate-400  ring-1 ring-slate-500/20',
+  success: 'bg-success/10 text-success ring-1 ring-success/25',
+  warning: 'bg-warning/10 text-warning ring-1 ring-warning/25',
+  danger:  'bg-danger/10  text-danger  ring-1 ring-danger/25',
+  info:    'bg-info/10    text-info    ring-1 ring-info/25',
+  neutral: 'bg-text-secondary/10 text-text-secondary ring-1 ring-text-secondary/25',
 };
 
 export const STATUS_VARIANT = {
@@ -15,6 +15,9 @@ export const STATUS_VARIANT = {
   CONFIRMED:         'info',
   PARTIALLY_SHIPPED: 'warning',
   SHIPPED:           'info',
+  ORDERED:           'info',
+  PARTIALLY_RECEIVED: 'warning',
+  RECEIVED:          'success',
   DELIVERED:         'success',
   CANCELLED:         'danger',
   PENDING:           'warning',
@@ -33,6 +36,7 @@ export const STATUS_VARIANT = {
   ACCEPTED:          'success',
   REJECTED:          'danger',
   IGNORED:           'neutral',
+  EXPIRED:           'neutral',
 };
 
 export const STATUS_LABEL = {
@@ -44,6 +48,9 @@ export const STATUS_LABEL = {
   CONFIRMED:         'Confirmada',
   PARTIALLY_SHIPPED: 'Envío parcial',
   SHIPPED:           'Enviada',
+  ORDERED:           'Pedida',
+  PARTIALLY_RECEIVED: 'Recepción parcial',
+  RECEIVED:          'Recibida',
   DELIVERED:         'Entregada',
   CANCELLED:         'Cancelada',
   PENDING:           'Pendiente',
@@ -62,6 +69,7 @@ export const STATUS_LABEL = {
   ACCEPTED:          'Aceptada',
   REJECTED:          'Rechazada',
   IGNORED:           'Ignorada',
+  EXPIRED:           'Reemplazada',
 };
 
 const Badge = ({ status, variant, label, className = '' }) => {
