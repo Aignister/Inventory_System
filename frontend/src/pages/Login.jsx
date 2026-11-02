@@ -33,7 +33,7 @@ export default function Login() {
       });
       localStorage.setItem('token', data.token);
       localStorage.setItem('user', JSON.stringify(data.user));
-      navigate('/dashboard');
+      navigate(data.user.must_change_password ? '/account?force=1' : '/dashboard');
     } catch (err) {
       setError(err.message);
     } finally {
