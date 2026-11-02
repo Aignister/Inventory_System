@@ -13,7 +13,7 @@ const EMPTY_FORM = {
 
 const Section = ({ title, hint, children }) => (
   <fieldset className="col-span-2 grid grid-cols-2 gap-4 border-t border-bg-border pt-4 first:border-t-0 first:pt-0">
-    <legend className="mb-3 float-left w-full text-xs font-semibold uppercase tracking-wide text-text-secondary">
+    <legend className="float-left col-span-2 w-full text-xs font-semibold uppercase tracking-wide text-text-secondary">
       {title}
       {hint && <span className="ml-2 font-normal normal-case tracking-normal">— {hint}</span>}
     </legend>
