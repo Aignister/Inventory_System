@@ -4,6 +4,8 @@ require('dotenv').config();
 
 const pool                  = require('./src/config/db');
 const { startAlertService, requestEvaluation } = require('./src/services/alert.service');
+const { startSnapshotService } = require('./src/services/snapshot.service');
+const { startMlScheduler } = require('./src/services/ml.service');
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
@@ -16,7 +18,7 @@ app.use(cors({
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-const ALERT_RELEVANT = /^\/(products|materials|warehouses|movements|sales)(\/|$)|^\/alerts\/rules/;
+const ALERT_RELEVANT = /^\/(products|materials|warehouses|movements|sales|purchasing)(\/|$)|^\/alerts\/rules/;
 app.use('/api', (req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && ALERT_RELEVANT.test(req.path)) {
     res.on('finish', () => { if (res.statusCode < 400) requestEvaluation(); });
@@ -25,13 +27,17 @@ app.use('/api', (req, res, next) => {
 });
 
 app.use('/api/auth',       require('./src/routes/auth.routes'));
+app.use('/api/users',      require('./src/routes/users.routes'));
 app.use('/api/products',   require('./src/routes/products.routes'));
 app.use('/api/materials',  require('./src/routes/materials.routes'));
 app.use('/api/warehouses', require('./src/routes/warehouses.routes'));
 app.use('/api/movements',  require('./src/routes/movements.routes'));
 app.use('/api/sales',      require('./src/routes/sales.routes'));
+app.use('/api/purchasing', require('./src/routes/purchasing.routes'));
 app.use('/api/alerts',     require('./src/routes/alerts.routes'));
 app.use('/api/dashboard',  require('./src/routes/dashboard.routes'));
+app.use('/api/ml',         require('./src/routes/ml.routes'));
+app.use('/api/ai',         require('./src/routes/ai.routes'));
 
 app.get('/api/health', async (req, res) => {
   try {
@@ -59,4 +65,6 @@ app.listen(PORT, () => {
   console.log(`   Entorno: ${process.env.NODE_ENV || 'development'}`);
   console.log(`   Health check: http://localhost:${PORT}/api/health`);
   startAlertService();
+  if (process.env.SNAPSHOTS_DISABLED !== '1') startSnapshotService();
+  startMlScheduler();
 });
