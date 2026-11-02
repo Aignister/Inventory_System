@@ -51,11 +51,14 @@ const metricText = (a) => {
   const t = Number(a.threshold_value);
   switch (a.alert_type) {
     case 'WAREHOUSE_FULL': return `${v.toFixed(1)}% de ${t.toFixed(0)}%`;
-    case 'ORDER_LATE': return `${v} día(s)`;
+    case 'ORDER_LATE':
+    case 'PURCHASE_LATE': return `${v} día(s)`;
     case 'SLOW_MOVING': return `${v} d (límite ${t})`;
     case 'OUT_OF_STOCK': return `0 (reorden ${qty(t)})`;
     case 'LOW_STOCK': return `${qty(v)} (reorden ${qty(t)})`;
     case 'OVERSTOCK': return `${qty(v)} (límite ${qty(t)})`;
+    case 'STOCKOUT_RISK': return `${v.toFixed(0)}% (límite ${t.toFixed(0)}%)`;
+    case 'REORDER_REVIEW': return `${qty(v)} (sugerido ${Math.ceil(t)})`;
     default: return `${qty(v)} ${a.details?.operator || ''} ${qty(t)}`;
   }
 };
@@ -216,7 +219,7 @@ export function AlertsTab({ onSummary }) {
         <SummaryCard label="Alertas abiertas" value={summary ? summary.warning : '—'} tone={summary?.warning > 0 ? 'text-warning' : ''}
           hint="Conviene revisarlas pronto" active={severityFilter === 'WARNING'} onClick={() => onFilter(setSeverityFilter)(severityFilter === 'WARNING' ? '' : 'WARNING')} />
         <SummaryCard label="Informativas" value={summary ? summary.info : '—'}
-          hint="Sobrestock y falta de rotación" active={severityFilter === 'INFO'} onClick={() => onFilter(setSeverityFilter)(severityFilter === 'INFO' ? '' : 'INFO')} />
+          hint="Sobrestock, sin rotación y reorden alto" active={severityFilter === 'INFO'} onClick={() => onFilter(setSeverityFilter)(severityFilter === 'INFO' ? '' : 'INFO')} />
         <SummaryCard label="Sin atender" value={summary ? summary.pending : '—'}
           hint="Pendientes de que alguien las vea" active={statusFilter === 'PENDING'} onClick={() => onFilter(setStatusFilter)(statusFilter === 'PENDING' ? 'OPEN' : 'PENDING')} />
       </div>
