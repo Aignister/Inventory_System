@@ -15,10 +15,11 @@ import { money, qty, fmtDate, fmtDateTime } from '../../../lib/format';
 import { MaterialFormModal } from '../components/MaterialFormModal';
 import { MaterialSuppliersPanel } from '../components/MaterialSuppliersPanel';
 import { MaterialHistoryPanel } from '../components/MaterialHistoryPanel';
+import { ForecastPanel } from '../../ml/components/ForecastPanel';
 import { MovementFormModal } from '../../movements/components/MovementFormModal';
 
 const REFERENCE_LABELS = { MANUAL: 'Manual', SALE: 'Venta', PRODUCTION: 'Producción', PURCHASE: 'Compra', TRANSFER: 'Transferencia' };
-const VALID_TABS = ['summary', 'stock', 'suppliers', 'usage', 'movements', 'history'];
+const VALID_TABS = ['summary', 'stock', 'suppliers', 'usage', 'forecast', 'movements', 'history'];
 
 const STOCK_COLUMNS = [
   {
@@ -158,6 +159,7 @@ export default function MaterialDetail() {
     { value: 'stock', label: `Existencias (${stock.length})` },
     { value: 'suppliers', label: `Proveedores (${links.length})` },
     { value: 'usage', label: `Usado en (${usage.length})` },
+    { value: 'forecast', label: 'Pronóstico' },
     { value: 'movements', label: 'Movimientos' },
     { value: 'history', label: `Historial (${history.length})` },
   ];
@@ -298,6 +300,8 @@ export default function MaterialDetail() {
             emptyMsg="Ningún producto usa este material en su receta"
           />
         )}
+
+        {tab === 'forecast' && <ForecastPanel itemType="material" id={id} unit={material.unit_of_measure} />}
 
         {tab === 'movements' && (
           <Table columns={MOVEMENT_COLUMNS} data={movements} keyField="movement_id" emptyMsg="Sin movimientos registrados" />
