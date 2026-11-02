@@ -24,7 +24,7 @@
 
 @layer base {
   :root {
-    color-scheme: dark;   /* controles nativos (fechas, barras de desplazamiento) en modo oscuro */
+    color-scheme: dark;
   }
 
   body {
