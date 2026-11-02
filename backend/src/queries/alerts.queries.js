@@ -125,14 +125,17 @@ const getAIRecommendations = async ({ status = 'PENDING' } = {}) => {
       r.name  AS material_name,
       r.sku   AS material_sku,
       w.name  AS warehouse_name,
-      u.first_name || ' ' || u.last_name AS resolved_by_name
+      u.first_name || ' ' || u.last_name AS resolved_by_name,
+      g.mode AS generation_mode, g.model AS generation_model
     FROM ai_recommendations ar
+    LEFT JOIN ai_generation_runs g ON g.generation_id = ar.generation_id
     LEFT JOIN products      p ON p.product_id   = ar.product_id
     LEFT JOIN raw_materials r ON r.material_id  = ar.material_id
     LEFT JOIN warehouses    w ON w.warehouse_id = ar.warehouse_id
     LEFT JOIN users         u ON u.user_id      = ar.resolved_by
     WHERE ar.status = $1
-    ORDER BY ar.ml_confidence DESC, ar.generated_at DESC
+    ORDER BY ar.generated_at::date DESC, CASE ar.priority WHEN 'HIGH' THEN 0 WHEN 'MEDIUM' THEN 1 ELSE 2 END, ar.generated_at DESC
+    LIMIT 200
   `, [status]);
   return result.rows;
 };
@@ -141,7 +144,7 @@ const resolveRecommendation = async (rec_id, { status, resolution_notes }, user_
   const result = await pool.query(`
     UPDATE ai_recommendations
     SET status = $1, resolution_notes = $2, resolved_by = $3, resolved_at = NOW()
-    WHERE rec_id = $4
+    WHERE rec_id = $4 AND status = 'PENDING'
     RETURNING *
   `, [status, resolution_notes || null, user_id, rec_id]);
   return result.rows[0];
