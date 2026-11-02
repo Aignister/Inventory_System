@@ -10,7 +10,12 @@ import MaterialDetail from './features/materials/pages/MaterialDetail';
 import Movements from './features/movements/pages/Movements';
 import Sales from './features/sales/pages/Sales';
 import SalesOrderDetail from './features/sales/pages/SalesOrderDetail';
+import Purchasing from './features/purchasing/pages/Purchasing';
+import PurchaseOrderDetail from './features/purchasing/pages/PurchaseOrderDetail';
 import Alerts from './features/alerts/pages/Alerts';
+import Users from './features/users/pages/Users';
+import Intelligence from './features/ml/pages/Intelligence';
+import Account from './pages/Account';
 import { AppLayout } from './components/layout/AppLayout';
 import { ProtectedRoute } from './components/layout/ProtectedRoute';
 
@@ -36,7 +41,12 @@ function App() {
           <Route path="/movements"      element={<Movements />} />
           <Route path="/sales"          element={<Sales />} />
           <Route path="/sales/:id"      element={<SalesOrderDetail />} />
+          <Route path="/purchasing"      element={<Purchasing />} />
+          <Route path="/purchasing/:id"  element={<PurchaseOrderDetail />} />
           <Route path="/alerts"         element={<Alerts />} />
+          <Route path="/intelligence"   element={<Intelligence />} />
+          <Route path="/account"        element={<Account />} />
+          <Route path="/users"          element={<ProtectedRoute roles={['ADMIN']}><Users /></ProtectedRoute>} />
         </Route>
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
