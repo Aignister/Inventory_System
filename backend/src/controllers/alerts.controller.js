@@ -2,6 +2,7 @@ const q = require('../queries/alerts.queries');
 const rulesService = require('../services/alertRules.service');
 const engine = require('../services/alert.service');
 const { getHistory } = require('../services/audit.service');
+const { expireStale } = require('../queries/ai.queries');
 const { ALERT_TYPES, SEVERITIES, ENTITY_METRICS, OPERATORS, IDLE_DAYS, OVERSTOCK_FACTOR } = require('../constants/alerts');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -164,6 +165,7 @@ const getAlertRuleHistory = async (req, res) => {
 
 const getRecommendations = async (req, res) => {
   try {
+    await expireStale();
     const recommendations = await q.getAIRecommendations({ status: req.query.status || 'PENDING' });
     res.json({ recommendations, total: recommendations.length });
   } catch (err) {
@@ -179,7 +181,7 @@ const resolveRecommendation = async (req, res) => {
       return res.status(400).json({ error: `Estado inválido. Válidos: ${VALID.join(', ')}` });
     }
     const rec = await q.resolveRecommendation(req.params.id, { status, resolution_notes }, req.user.user_id);
-    if (!rec) return res.status(404).json({ error: 'Recomendación no encontrada' });
+    if (!rec) return res.status(404).json({ error: 'Recomendación no encontrada o ya atendida' });
     res.json({ message: `Recomendación marcada como ${status}`, recommendation: rec });
   } catch (err) {
     handleError(res, err, 'Error al resolver recomendación');
