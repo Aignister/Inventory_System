@@ -16,9 +16,9 @@ const Button = ({
   `;
 
   const variants = {
-    primary:   'bg-accent text-white hover:bg-blue-600 focus:ring-accent',
+    primary:   'bg-accent text-on-accent hover:bg-accent-hover focus:ring-accent',
     secondary: 'bg-bg-elevated border border-bg-border text-text-primary hover:bg-bg-border focus:ring-bg-border',
-    danger:    'bg-danger text-white hover:bg-red-600 focus:ring-danger',
+    danger:    'bg-danger text-white hover:brightness-110 focus:ring-danger',
     ghost:     'text-text-secondary hover:text-text-primary hover:bg-bg-elevated focus:ring-bg-border',
   };
 
