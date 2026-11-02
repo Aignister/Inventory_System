@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Warehouse, Package, Boxes,
-  ArrowLeftRight, ShoppingCart, Bell, LogOut,
+  ArrowLeftRight, ShoppingCart, Truck, Bell, BrainCircuit, LogOut, Users,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/client';
+import { ROLE_LABELS } from '../../features/users/constants';
 
 const NAV_ITEMS = [
   { to: '/dashboard',    label: 'Dashboard',   icon: LayoutDashboard },
@@ -13,7 +14,10 @@ const NAV_ITEMS = [
   { to: '/materials',    label: 'Materiales',  icon: Boxes },
   { to: '/movements',    label: 'Movimientos', icon: ArrowLeftRight },
   { to: '/sales',        label: 'Ventas',      icon: ShoppingCart },
+  { to: '/purchasing',   label: 'Compras',     icon: Truck },
   { to: '/alerts',       label: 'Alertas',     icon: Bell },
+  { to: '/intelligence', label: 'Inteligencia', icon: BrainCircuit },
+  { to: '/users',        label: 'Usuarios',    icon: Users, roles: ['ADMIN'] },
 ];
 
 const SUMMARY_REFRESH_MS = 60 * 1000;
@@ -59,7 +63,7 @@ export const Sidebar = () => {
 
       <nav className="flex-1 overflow-y-auto px-3 py-2">
         <ul className="flex flex-col gap-1">
-          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+          {NAV_ITEMS.filter((item) => !item.roles || item.roles.includes(user?.role)).map(({ to, label, icon: Icon }) => (
             <li key={to}>
               <NavLink
                 to={to}
@@ -94,12 +98,12 @@ export const Sidebar = () => {
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-bg-elevated text-xs font-medium text-text-primary">
             {initials}
           </span>
-          <div className="min-w-0 flex-1">
+          <NavLink to="/account" className="min-w-0 flex-1" title="Mi cuenta">
             <p className="truncate text-sm text-text-primary">
               {user ? `${user.first_name} ${user.last_name}` : 'Usuario'}
             </p>
-            <p className="truncate text-xs text-text-secondary">{user?.role || ''}</p>
-          </div>
+            <p className="truncate text-xs text-text-secondary">{ROLE_LABELS[user?.role] || user?.role || ''}</p>
+          </NavLink>
           <button
             onClick={handleLogout}
             className="rounded p-1.5 text-text-secondary transition-colors hover:bg-bg-elevated hover:text-danger"
