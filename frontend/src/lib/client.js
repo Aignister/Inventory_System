@@ -1,5 +1,15 @@
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
 
+const handleSessionErrors = (status, data, endpoint) => {
+  if (status === 401 && endpoint !== '/auth/login' && localStorage.getItem('token')) {
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+    if (window.location.pathname !== '/login') window.location.assign('/login');
+  } else if (status === 403 && data.code === 'PASSWORD_CHANGE_REQUIRED' && window.location.pathname !== '/account') {
+    window.location.assign('/account?force=1');
+  }
+};
+
 export const apiFetch = async (endpoint, options = {}) => {
   const token = localStorage.getItem('token');
 
@@ -13,7 +23,10 @@ export const apiFetch = async (endpoint, options = {}) => {
   });
 
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Error de conexión con el servidor');
+  if (!res.ok) {
+    handleSessionErrors(res.status, data, endpoint);
+    throw new Error(data.error || 'Error de conexión con el servidor');
+  }
   return data;
 };
 
