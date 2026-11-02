@@ -18,9 +18,10 @@ import { ProductionModal } from '../../movements/components/ProductionModal';
 import { MovementFormModal } from '../../movements/components/MovementFormModal';
 import { ProductBomPanel } from '../components/ProductBomPanel';
 import { ProductHistoryPanel } from '../components/ProductHistoryPanel';
+import { ForecastPanel } from '../../ml/components/ForecastPanel';
 
 const REFERENCE_LABELS = { MANUAL: 'Manual', SALE: 'Venta', PRODUCTION: 'Producción', PURCHASE: 'Compra', TRANSFER: 'Transferencia' };
-const VALID_TABS = ['summary', 'stock', 'bom', 'movements', 'history'];
+const VALID_TABS = ['summary', 'stock', 'bom', 'forecast', 'movements', 'history'];
 
 const STOCK_COLUMNS = [
   {
@@ -152,6 +153,7 @@ export default function ProductDetail() {
     { value: 'summary', label: 'Resumen' },
     { value: 'stock', label: `Existencias (${stock.length})` },
     { value: 'bom', label: `Receta (${(product.bom || []).length})` },
+    { value: 'forecast', label: 'Pronóstico' },
     { value: 'movements', label: 'Movimientos' },
     { value: 'history', label: `Historial (${history.length})` },
   ];
@@ -290,6 +292,8 @@ export default function ProductDetail() {
             onChanged={load} onUseCost={handleUseBomCost}
           />
         )}
+
+        {tab === 'forecast' && <ForecastPanel itemType="product" id={id} unit={product.unit_of_measure} />}
 
         {tab === 'movements' && (
           <Table columns={MOVEMENT_COLUMNS} data={movements} keyField="movement_id" emptyMsg="Sin movimientos registrados" />
