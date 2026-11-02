@@ -12,6 +12,7 @@ const FROM = `
   LEFT JOIN warehouses         wd ON wd.warehouse_id = m.warehouse_dest_id
   LEFT JOIN users              u  ON u.user_id       = m.moved_by
   LEFT JOIN sales_orders       so ON so.order_id     = m.reference_id AND m.reference_type = 'SALE'
+  LEFT JOIN purchase_orders    po ON po.order_id     = m.reference_id AND m.reference_type = 'PURCHASE'
 `;
 
 const SELECT = `
@@ -26,7 +27,7 @@ const SELECT = `
     m.quantity * COALESCE(m.unit_cost_at_time, 0) AS value,
     m.reference_type,
     m.reference_id,
-    so.order_number AS reference_label,
+    COALESCE(so.order_number, po.order_number) AS reference_label,
     m.document_number,
     m.moved_at,
     m.notes,
@@ -67,7 +68,7 @@ const buildWhere = (f) => {
   if (f.search) {
     params.push(`%${f.search}%`);
     const n = params.length;
-    conditions.push(`(p.name ILIKE $${n} OR p.sku ILIKE $${n} OR r.name ILIKE $${n} OR r.sku ILIKE $${n} OR m.document_number ILIKE $${n} OR so.order_number ILIKE $${n})`);
+    conditions.push(`(p.name ILIKE $${n} OR p.sku ILIKE $${n} OR r.name ILIKE $${n} OR r.sku ILIKE $${n} OR m.document_number ILIKE $${n} OR so.order_number ILIKE $${n} OR po.order_number ILIKE $${n})`);
   }
 
   return { where: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', params };
