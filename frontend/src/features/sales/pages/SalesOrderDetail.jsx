@@ -37,7 +37,7 @@ function Stepper({ status }) {
           <li key={s.key} className="flex flex-1 items-center last:flex-none">
             <div className="flex flex-col items-center gap-1">
               <span className={`flex h-7 w-7 items-center justify-center rounded-full border text-xs font-medium ${
-                done ? 'border-accent bg-accent text-white' : partial ? 'border-warning text-warning' : 'border-bg-border text-text-secondary'
+                done ? 'border-accent bg-accent text-on-accent' : partial ? 'border-warning text-warning' : 'border-bg-border text-text-secondary'
               }`}>
                 {done ? <Check className="h-4 w-4" /> : i + 1}
               </span>
