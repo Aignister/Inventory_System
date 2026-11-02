@@ -1,7 +1,7 @@
 import { Outlet, useLocation } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 
-const WIDE_ROUTES = ['/dashboard', '/materials', '/movements', '/sales', '/alerts'];
+const WIDE_ROUTES = ['/dashboard', '/materials', '/movements', '/sales', '/purchasing', '/alerts', '/intelligence', '/users'];
 
 export const AppLayout = () => {
   const { pathname } = useLocation();
