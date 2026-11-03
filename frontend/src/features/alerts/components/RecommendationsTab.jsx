@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, X, EyeOff, FileJson, Sparkles, AlertTriangle } from 'lucide-react';
+import { Check, X, EyeOff, FileJson, Sparkles, AlertTriangle, CircleCheck } from 'lucide-react';
 import { Card, CardBody } from '../../../components/ui/Card';
 import Badge from '../../../components/ui/Badge';
 import Button from '../../../components/ui/Button';
@@ -8,6 +8,7 @@ import { Select } from '../../../components/ui/Input';
 import { IconButton } from '../../../components/ui/IconButton';
 import { Modal } from '../../../components/ui/Modal';
 import { getRecommendations, resolveRecommendation, getAiStatus, generateRecommendations } from '../../alerts/api/alerts';
+import { AcceptRecommendationModal } from './AcceptRecommendationModal';
 import { hasRole } from '../../../lib/session';
 import { fmtDateTime, money, qty, timeAgo } from '../../../lib/format';
 
@@ -50,6 +51,23 @@ const actionText = (rec) => {
       return '';
   }
 };
+
+function OutcomeText({ outcome }) {
+  switch (outcome?.type) {
+    case 'PURCHASE_ORDER':
+      return <>Orden de compra <Link to={`/purchasing/${outcome.order_id}`} className="font-mono text-accent hover:underline">{outcome.order_number}</Link> creada en borrador ({money(outcome.total_amount)})</>;
+    case 'REORDER_POINT':
+      return <>Punto de reorden actualizado: {qty(outcome.old)} → {qty(outcome.new)}</>;
+    case 'PRODUCTION':
+      return outcome.registered
+        ? <>Producción de {qty(outcome.quantity)} registrada</>
+        : <>Aceptada; la producción se registra desde Movimientos cuando ocurra</>;
+    case 'NOTED':
+      return <>Decisión registrada</>;
+    default:
+      return null;
+  }
+}
 
 function AiStatusCard({ status, canGenerate, onGenerate, starting }) {
   const { config, job, generations, totals } = status;
@@ -105,6 +123,8 @@ export function RecommendationsTab() {
   const [statusFilter, setStatusFilter] = useState('PENDING');
   const [snapshotFor, setSnapshotFor] = useState(null);
   const [starting, setStarting] = useState(false);
+  const [acceptFor, setAcceptFor] = useState(null);
+  const [accepted, setAccepted] = useState(null);   // última aceptada, para confirmar qué se hizo
   const wasRunning = useRef(false);
 
   const canResolve = hasRole('ADMIN', 'MANAGER');
@@ -152,8 +172,16 @@ export function RecommendationsTab() {
     }
   };
 
+  const handleAccepted = (rec) => {
+    setAcceptFor(null);
+    setAccepted(rec);
+    loadRecommendations();
+    window.dispatchEvent(new Event('alerts:changed'));
+  };
+
   const handleResolve = async (recId, status) => {
     setError('');
+    setAccepted(null);
     try {
       await resolveRecommendation(recId, { status });
       loadRecommendations();
@@ -175,6 +203,12 @@ export function RecommendationsTab() {
       </Card>
 
       {error && <p role="alert" className="mt-4 text-sm text-danger">{error}</p>}
+      {accepted && (
+        <p role="status" className="mt-4 flex items-center gap-2 rounded border border-success/30 bg-success/10 px-3 py-2 text-sm text-text-primary">
+          <CircleCheck className="h-4 w-4 shrink-0 text-success" />
+          <span>Recomendación aceptada: <OutcomeText outcome={accepted.outcome} />.</span>
+        </p>
+      )}
 
       {loading ? (
         <p className="mt-4 text-sm text-text-secondary">Cargando…</p>
@@ -210,6 +244,12 @@ export function RecommendationsTab() {
                       <p className="mt-2 inline-block rounded bg-bg-elevated px-2 py-1 text-xs text-text-primary">
                         Acción calculada: {actionText(rec)}
                       </p>
+                      {rec.status === 'ACCEPTED' && rec.outcome && (
+                        <p className="mt-2 flex items-center gap-1.5 text-xs text-success">
+                          <CircleCheck className="h-3.5 w-3.5 shrink-0" />
+                          <span className="text-text-primary"><OutcomeText outcome={rec.outcome} /></span>
+                        </p>
+                      )}
                       {unverified.length > 0 && (
                         <p className="mt-2 flex items-center gap-1.5 text-xs text-warning">
                           <AlertTriangle className="h-3.5 w-3.5" />
@@ -219,7 +259,7 @@ export function RecommendationsTab() {
                       <p className="mt-2 text-xs text-text-secondary">
                         Generada {fmtDateTime(rec.generated_at)} · confianza del pronóstico {(Number(rec.ml_confidence) * 100).toFixed(0)} %
                         {rec.resolved_by_name && ` · atendida por ${rec.resolved_by_name}`}
-                        {rec.resolution_notes && ` · ${rec.resolution_notes}`}
+                        {rec.resolution_notes && !rec.outcome && ` · ${rec.resolution_notes}`}
                       </p>
                     </div>
 
@@ -229,7 +269,7 @@ export function RecommendationsTab() {
                       </IconButton>
                       {canResolve && rec.status === 'PENDING' && (
                         <>
-                          <IconButton onClick={() => handleResolve(rec.rec_id, 'ACCEPTED')} label="Aceptar">
+                          <IconButton onClick={() => setAcceptFor(rec)} label="Aceptar y ejecutar">
                             <Check className="h-4 w-4" />
                           </IconButton>
                           <IconButton onClick={() => handleResolve(rec.rec_id, 'REJECTED')} label="Rechazar" danger>
@@ -248,6 +288,8 @@ export function RecommendationsTab() {
           })}
         </div>
       )}
+
+      <AcceptRecommendationModal rec={acceptFor} onClose={() => setAcceptFor(null)} onAccepted={handleAccepted} />
 
       <Modal isOpen={!!snapshotFor} onClose={() => setSnapshotFor(null)} title="Datos que recibió la IA" size="lg">
         <pre className="max-h-96 overflow-auto rounded bg-bg-elevated p-3 text-xs text-text-secondary">
