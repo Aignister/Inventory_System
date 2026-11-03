@@ -15,7 +15,7 @@ const BOM_PREVIEW_COLUMNS = [
   { key: 'unit_of_measure', label: 'Unidad' },
 ];
 
-export function ProductionModal({ isOpen, onClose, onSaved, initialProductId }) {
+export function ProductionModal({ isOpen, onClose, onSaved, initialProductId, initialQuantity, lockProduct = false, submit = createProduction }) {
   const [products, setProducts] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [productId, setProductId] = useState('');
@@ -30,7 +30,7 @@ export function ProductionModal({ isOpen, onClose, onSaved, initialProductId }) 
 
   useEffect(() => {
     if (!isOpen) return;
-    setProductId(initialProductId || ''); setWarehouseId(''); setMaterialsWarehouseId(''); setQuantity(''); setNotes(''); setBom([]); setError('');
+    setProductId(initialProductId || ''); setWarehouseId(''); setMaterialsWarehouseId(''); setQuantity(initialQuantity ? String(initialQuantity) : ''); setNotes(''); setBom([]); setError('');
     Promise.all([getProducts(), getWarehouses()])
       .then(([p, w]) => { setProducts(p.products); setWarehouses(w.warehouses); })
       .catch((err) => setError(err.message));
@@ -70,7 +70,7 @@ export function ProductionModal({ isOpen, onClose, onSaved, initialProductId }) 
 
     setSaving(true);
     try {
-      await createProduction({
+      await submit({
         product_id: productId,
         warehouse_id: warehouseId,
         materials_warehouse_id: materialsWarehouseId || undefined,
@@ -104,7 +104,7 @@ export function ProductionModal({ isOpen, onClose, onSaved, initialProductId }) 
         </p>
 
         <Select
-          label="Producto" required value={productId}
+          label="Producto" required value={productId} disabled={lockProduct}
           onChange={(e) => setProductId(e.target.value)} options={productOptions}
         />
         <Select
