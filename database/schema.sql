@@ -674,6 +674,7 @@ CREATE TABLE IF NOT EXISTS ai_recommendations (
     priority                VARCHAR(10) NOT NULL DEFAULT 'MEDIUM',
     action                  JSONB NOT NULL DEFAULT '{}'::jsonb,
     dedupe_key              VARCHAR(160),                      -- tipo + producto/material: una sola pendiente por situación
+    outcome                 JSONB,                             -- qué se ejecutó al aceptarla (orden creada, punto de reorden, producción)
     CONSTRAINT chk_rec_type     CHECK (rec_type IN ('PURCHASE', 'PRODUCTION', 'ADJUST_REORDER_POINT', 'REDUCE_STOCK')),
     CONSTRAINT chk_rec_status   CHECK (status IN ('PENDING', 'ACCEPTED', 'REJECTED', 'IGNORED', 'EXPIRED')),
     CONSTRAINT chk_rec_priority CHECK (priority IN ('HIGH', 'MEDIUM', 'LOW'))
