@@ -862,7 +862,8 @@ const run = async () => {
     await client.query('BEGIN');
     await client.query(`TRUNCATE inventory_movements, purchase_receipt_lines, purchase_receipts, purchase_order_lines, purchase_orders,
       sales_return_lines, sales_returns, sales_shipment_lines, sales_shipments, sales_order_lines, sales_orders, stock_snapshots,
-      system_alerts, alert_rules, ai_recommendations, ml_insights, ml_predictions, ml_model_runs, audit_log, calendar_days`);
+      system_alerts, alert_rules, ai_recommendations, ai_generation_runs, ml_insights, ml_predictions, ml_model_runs, audit_log,
+      calendar_days`);
     await client.query(`UPDATE inventory_stock SET quantity_on_hand = 0, quantity_reserved = 0, last_entry_at = NULL, last_exit_at = NULL`);
     await client.query(`UPDATE material_stock SET quantity_on_hand = 0, quantity_reserved = 0`);
 
