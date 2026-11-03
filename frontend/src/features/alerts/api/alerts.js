@@ -36,5 +36,8 @@ export const getRecommendations = (status) =>
 export const resolveRecommendation = (id, data) =>
   apiFetch(`/alerts/recommendations/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 
+export const acceptRecommendation = (id, data = {}) =>
+  apiFetch(`/alerts/recommendations/${id}/accept`, { method: 'POST', body: JSON.stringify(data) });
+
 export const getAiStatus = () => apiFetch('/ai/status');
 export const generateRecommendations = () => apiFetch('/ai/generate', { method: 'POST' });
