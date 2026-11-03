@@ -87,72 +87,73 @@ const createMovement = async (data, user_id) => {
   });
 };
 
-const createProduction = async ({ product_id, warehouse_id, materials_warehouse_id, notes, quantity: rawQty }, user_id) => {
+const createProductionTx = async (client, { product_id, warehouse_id, materials_warehouse_id, notes, quantity: rawQty }, user_id) => {
   const quantity = toNum(rawQty);
   if (!(quantity > 0)) throw new AppError(400, 'La cantidad a producir debe ser mayor a 0');
+  if (!product_id || !warehouse_id) throw new AppError(400, 'Producto y almacén son requeridos');
   const sourceWarehouse = materials_warehouse_id || warehouse_id;
   const sameWarehouse   = sourceWarehouse === warehouse_id;
 
-  return withTransaction(async (client) => {
-    await lockWarehouses(client, [warehouse_id, sourceWarehouse]);
-    const product = await loadItem(client, 'product', product_id);
+  await lockWarehouses(client, [warehouse_id, sourceWarehouse]);
+  const product = await loadItem(client, 'product', product_id);
 
-    const bomResult = await client.query(`
-      SELECT b.material_id, b.quantity_required,
-             r.name AS material_name, r.sku AS material_sku,
-             r.volume_m3, r.unit_cost
-      FROM bill_of_materials b
-      JOIN raw_materials r ON r.material_id = b.material_id
-      WHERE b.product_id = $1::uuid
-      ORDER BY b.material_id
-    `, [product_id]);
-    const bom = bomResult.rows;
-    if (bom.length === 0) {
-      throw new AppError(400, 'Este producto no tiene una receta (BOM) definida — no se puede registrar producción automática');
+  const bomResult = await client.query(`
+    SELECT b.material_id, b.quantity_required,
+           r.name AS material_name, r.sku AS material_sku,
+           r.volume_m3, r.unit_cost
+    FROM bill_of_materials b
+    JOIN raw_materials r ON r.material_id = b.material_id
+    WHERE b.product_id = $1::uuid
+    ORDER BY b.material_id
+  `, [product_id]);
+  const bom = bomResult.rows;
+  if (bom.length === 0) {
+    throw new AppError(400, 'Este producto no tiene una receta (BOM) definida — no se puede registrar producción automática');
+  }
+
+  const shortages = [];
+  let consumedVolume = 0;
+  for (const item of bom) {
+    item.required = Math.round(toNum(item.quantity_required) * quantity * 1e4) / 1e4;
+    consumedVolume += item.required * toNum(item.volume_m3);
+    const stock = await lockStock(client, 'material', item.material_id, sourceWarehouse);
+    if (stock.available < item.required) {
+      shortages.push(`${item.material_sku} (${item.material_name}): requiere ${item.required}, disponible ${stock.available}`);
     }
+  }
+  if (shortages.length > 0) {
+    throw new AppError(400, `Materiales insuficientes para producir esta cantidad: ${shortages.join('; ')}`);
+  }
 
-    const shortages = [];
-    let consumedVolume = 0;
-    for (const item of bom) {
-      item.required = Math.round(toNum(item.quantity_required) * quantity * 1e4) / 1e4;
-      consumedVolume += item.required * toNum(item.volume_m3);
-      const stock = await lockStock(client, 'material', item.material_id, sourceWarehouse);
-      if (stock.available < item.required) {
-        shortages.push(`${item.material_sku} (${item.material_name}): requiere ${item.required}, disponible ${stock.available}`);
-      }
-    }
-    if (shortages.length > 0) {
-      throw new AppError(400, `Materiales insuficientes para producir esta cantidad: ${shortages.join('; ')}`);
-    }
+  const netVolume = product.volume * quantity - (sameWarehouse ? consumedVolume : 0);
+  await assertWarehouseAccepts(client, warehouse_id, 'product');
+  await assertWarehouseCapacity(client, warehouse_id, netVolume);
 
-    const netVolume = product.volume * quantity - (sameWarehouse ? consumedVolume : 0);
-    await assertWarehouseAccepts(client, warehouse_id, 'product');
-    await assertWarehouseCapacity(client, warehouse_id, netVolume);
-
-    const outputBalance = await increaseStock(client, 'product', product_id, warehouse_id, quantity, { touchEntry: true });
-    const entry = await insertMovement(client, {
-      product_id, category_id: product.categoryId,
-      warehouse_id, movement_type: 'RECEIPT', quantity,
-      balance_after: outputBalance, unit_cost_at_time: product.cost,
-      reference_type: 'PRODUCTION', moved_by: user_id,
-      notes: notes || `Producción de ${quantity} unidad(es)`,
-    });
-
-    const consumed = [];
-    for (const item of bom) {
-      const balance = await decreaseStock(client, 'material', item.material_id, sourceWarehouse, item.required);
-      consumed.push(await insertMovement(client, {
-        material_id: item.material_id,
-        warehouse_id: sourceWarehouse, movement_type: 'ISSUE', quantity: item.required,
-        balance_after: balance, unit_cost_at_time: toNum(item.unit_cost),
-        reference_type: 'PRODUCTION', reference_id: entry.movement_id, moved_by: user_id,
-        notes: `Consumo automático de BOM por producción de ${quantity} unidad(es) de producto`,
-      }));
-    }
-
-    return { movement: entry, consumed };
+  const outputBalance = await increaseStock(client, 'product', product_id, warehouse_id, quantity, { touchEntry: true });
+  const entry = await insertMovement(client, {
+    product_id, category_id: product.categoryId,
+    warehouse_id, movement_type: 'RECEIPT', quantity,
+    balance_after: outputBalance, unit_cost_at_time: product.cost,
+    reference_type: 'PRODUCTION', moved_by: user_id,
+    notes: notes || `Producción de ${quantity} unidad(es)`,
   });
+
+  const consumed = [];
+  for (const item of bom) {
+    const balance = await decreaseStock(client, 'material', item.material_id, sourceWarehouse, item.required);
+    consumed.push(await insertMovement(client, {
+      material_id: item.material_id,
+      warehouse_id: sourceWarehouse, movement_type: 'ISSUE', quantity: item.required,
+      balance_after: balance, unit_cost_at_time: toNum(item.unit_cost),
+      reference_type: 'PRODUCTION', reference_id: entry.movement_id, moved_by: user_id,
+      notes: `Consumo automático de BOM por producción de ${quantity} unidad(es) de producto`,
+    }));
+  }
+
+  return { movement: entry, consumed };
 };
+
+const createProduction = (data, user_id) => withTransaction((client) => createProductionTx(client, data, user_id));
 
 const createTransfer = async ({ warehouse_id, warehouse_dest_id, items, notes }, user_id) => {
   if (!warehouse_id || !warehouse_dest_id) throw new AppError(400, 'Origen y destino son requeridos');
@@ -208,4 +209,4 @@ const createTransfer = async ({ warehouse_id, warehouse_dest_id, items, notes },
   });
 };
 
-module.exports = { createMovement, createProduction, createTransfer };
+module.exports = { createMovement, createProduction, createProductionTx, createTransfer };
