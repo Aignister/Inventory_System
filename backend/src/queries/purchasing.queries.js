@@ -1,7 +1,7 @@
 const pool = require('../config/db');
 const { OPEN_STATUSES } = require('../constants/purchasing');
-const { STOCKOUT_ALERT, INSIGHT_MAX_AGE_DAYS } = require('../constants/ml');
-const { INSIGHTS_RUN, LATEST_RUNS } = require('./ml.queries');
+const { STOCKOUT_ALERT } = require('../constants/ml');
+const { FRESH_INSIGHTS_RUN, LATEST_RUNS } = require('./ml.queries');
 const { stockoutRisk } = require('../utils/forecastRisk');
 
 const ORDER_FROM = `
@@ -180,7 +180,7 @@ const getReorderSuggestions = async () => {
     ), ins AS (
       SELECT i.material_id, i.avg_daily_demand, i.suggested_safety_stock, i.suggested_reorder_point
       FROM ml_insights i
-      WHERE i.material_id IS NOT NULL AND i.run_id = (${INSIGHTS_RUN}) AND i.as_of_date >= CURRENT_DATE - $2::int
+      WHERE i.material_id IS NOT NULL AND i.run_id = (${FRESH_INSIGHTS_RUN})
     ), fc AS (
       SELECT p.material_id, p.predicted_demand AS forecast_30d, p.confidence_upper AS forecast_30d_high
       FROM ml_predictions p
@@ -206,7 +206,7 @@ const getReorderSuggestions = async () => {
       OR ins.material_id IS NOT NULL
     )
     ORDER BY (COALESCE(st.available, 0) + COALESCE(inc.on_order, 0)) / NULLIF(m.reorder_point, 0), m.name
-  `, [OPEN_STATUSES, INSIGHT_MAX_AGE_DAYS]);
+  `, [OPEN_STATUSES]);
 
   const suggestions = [];
   for (const r of result.rows) {
