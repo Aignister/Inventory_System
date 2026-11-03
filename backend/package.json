@@ -8,6 +8,7 @@
     "dev": "nodemon server.js",
     "seed:auth": "node seed/00_auth.js",
     "ai:check": "node scripts/ai-check.js",
+    "ai:compare": "node scripts/ai-compare.js",
     "seed:demo": "node seed/01_master.js && node seed/02_history.js && node seed/03_calendar.js"
   },
   "keywords": [],
