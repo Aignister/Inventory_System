@@ -3,6 +3,7 @@ const rulesService = require('../services/alertRules.service');
 const engine = require('../services/alert.service');
 const { getHistory } = require('../services/audit.service');
 const { expireStale } = require('../queries/ai.queries');
+const recActions = require('../services/recommendationActions.service');
 const { ALERT_TYPES, SEVERITIES, ENTITY_METRICS, OPERATORS, IDLE_DAYS, OVERSTOCK_FACTOR } = require('../constants/alerts');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -176,9 +177,10 @@ const getRecommendations = async (req, res) => {
 const resolveRecommendation = async (req, res) => {
   try {
     const { status, resolution_notes } = req.body;
-    const VALID = ['ACCEPTED', 'REJECTED', 'IGNORED'];
+    // Aceptar ejecuta la acción de la recomendación: va por POST /recommendations/:id/accept.
+    const VALID = ['REJECTED', 'IGNORED'];
     if (!status || !VALID.includes(status)) {
-      return res.status(400).json({ error: `Estado inválido. Válidos: ${VALID.join(', ')}` });
+      return res.status(400).json({ error: `Estado inválido. Válidos: ${VALID.join(', ')} (para aceptar usa /accept)` });
     }
     const rec = await q.resolveRecommendation(req.params.id, { status, resolution_notes }, req.user.user_id);
     if (!rec) return res.status(404).json({ error: 'Recomendación no encontrada o ya atendida' });
@@ -188,8 +190,18 @@ const resolveRecommendation = async (req, res) => {
   }
 };
 
+const acceptRecommendation = async (req, res) => {
+  try {
+    const rec = await recActions.acceptRecommendation(req.params.id, req.body || {}, req.user.user_id);
+    engine.requestEvaluation(0);
+    res.json({ message: rec.resolution_notes, recommendation: rec });
+  } catch (err) {
+    handleError(res, err, 'Error al aceptar la recomendación');
+  }
+};
+
 module.exports = {
   getAlerts, getAlertSummary, acknowledgeAlert, acknowledgeMany, evaluateNow,
   getRulesMeta, getAlertRules, createAlertRule, updateAlertRule, setAlertRuleStatus, getAlertRuleHistory,
-  getRecommendations, resolveRecommendation,
+  getRecommendations, resolveRecommendation, acceptRecommendation,
 };
