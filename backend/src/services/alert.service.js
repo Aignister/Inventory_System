@@ -1,8 +1,8 @@
 const pool = require('../config/db');
 const { withTransaction } = require('../utils/transaction');
 const { ENTITY_METRICS, OPERATORS, IDLE_DAYS, OVERSTOCK_FACTOR } = require('../constants/alerts');
-const { STOCKOUT_ALERT, ROP_LOW, ROP_HIGH, INSIGHT_MAX_AGE_DAYS } = require('../constants/ml');
-const { INSIGHTS_RUN } = require('../queries/ml.queries');
+const { STOCKOUT_ALERT, ROP_LOW, ROP_HIGH } = require('../constants/ml');
+const { FRESH_INSIGHTS_RUN } = require('../queries/ml.queries');
 const { stockoutRisk, leadTimeDemand } = require('../utils/forecastRisk');
 
 const num = (v) => Number(v ?? 0);
@@ -72,13 +72,13 @@ const loadLatePurchases = async () => (await pool.query(`
 
 const loadInsights = async () => {
   const { rows } = await pool.query(`
-    WITH r AS (${INSIGHTS_RUN})
+    WITH r AS (${FRESH_INSIGHTS_RUN})
     SELECT CASE WHEN product_id IS NOT NULL THEN 'PRODUCT' ELSE 'MATERIAL' END AS kind,
            COALESCE(product_id, material_id) AS id, as_of_date, avg_daily_demand, lead_time_days,
            suggested_safety_stock, suggested_reorder_point
     FROM ml_insights
-    WHERE run_id = (SELECT run_id FROM r) AND as_of_date >= CURRENT_DATE - $1::int
-  `, [INSIGHT_MAX_AGE_DAYS]);
+    WHERE run_id = (SELECT run_id FROM r)
+  `);
   return new Map(rows.map((i) => [`${i.kind}:${i.id}`, i]));
 };
 
@@ -156,7 +156,6 @@ const stockCandidates = (kind, r, insight) => {
   return out;
 };
 
-// Alertas que dependen del pronóstico de demanda del modelo de ML.
 const forecastCandidates = ({ kind, base, label, unit, rop, avail, onOrder, stockAlert, suggestion, details, insight }) => {
   const out = [];
   const mu = num(insight.avg_daily_demand);
