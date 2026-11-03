@@ -41,12 +41,12 @@ export const Modal = ({
         onClick={onClose}
       />
       <div className={`
-        relative w-full ${sizes[size]}
+        relative w-full ${sizes[size]} max-h-full flex flex-col
         bg-bg-elevated border border-bg-border rounded-lg
         shadow-xl
         ${className}
       `}>
-        <div className="flex items-center justify-between px-5 py-4 border-b border-bg-border">
+        <div className="flex shrink-0 items-center justify-between px-5 py-4 border-b border-bg-border">
           <h2 id="modal-title" className="text-sm font-semibold text-text-primary">
             {title}
           </h2>
@@ -60,7 +60,7 @@ export const Modal = ({
             </svg>
           </button>
         </div>
-        <div className="px-5 py-4">
+        <div className="px-5 py-4 overflow-y-auto">
           {children}
         </div>
       </div>
