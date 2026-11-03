@@ -20,6 +20,7 @@ router.get('/rules/:id/history',      c.getAlertRuleHistory);
 
 router.get('/recommendations',        c.getRecommendations);
 router.patch('/recommendations/:id',  managers, c.resolveRecommendation);
+router.post('/recommendations/:id/accept', managers, c.acceptRecommendation);
 
 router.patch('/:id/acknowledge',      c.acknowledgeAlert);
 
