@@ -151,6 +151,7 @@ const allowedNumbers = (c) => {
   const vals = [];
   const walk = (v) => {
     if (typeof v === 'number' && Number.isFinite(v)) vals.push(v);
+    else if (typeof v === 'string') vals.push(...extractNumbers(v));
     else if (Array.isArray(v)) v.forEach(walk);
     else if (v && typeof v === 'object') Object.values(v).forEach(walk);
   };
