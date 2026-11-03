@@ -138,7 +138,7 @@ const defaultExpectedDate = async (client, orderId, supplierId, orderDate) => {
   return days > 0 ? addDays(orderDate, days) : null;
 };
 
-const createOrder = async (data, userId) => {
+const createOrderTx = async (client, data, userId) => {
   if (!data.supplier_id) throw new AppError(400, 'supplier_id es requerido');
   const lines = normalizeLines(data.lines);
   const header = {
@@ -149,36 +149,36 @@ const createOrder = async (data, userId) => {
     tax_rate: data.tax_rate === undefined || data.tax_rate === '' ? DEFAULT_TAX_RATE : toNum(data.tax_rate),
   };
 
-  return withTransaction(async (client) => {
-    const names = await validateHeader(client, header);
+  const names = await validateHeader(client, header);
 
-    const seq = await client.query(`SELECT nextval('purchase_order_seq') AS n`);
-    const orderNumber = `OC-${new Date().getFullYear()}-${String(seq.rows[0].n).padStart(5, '0')}`;
+  const seq = await client.query(`SELECT nextval('purchase_order_seq') AS n`);
+  const orderNumber = `OC-${new Date().getFullYear()}-${String(seq.rows[0].n).padStart(5, '0')}`;
 
-    const r = await client.query(`
-      INSERT INTO purchase_orders (
-        order_id, order_number, supplier_id, status, origin, order_date, expected_date,
-        warehouse_id, supplier_reference, tax_rate, notes, created_by
-      ) VALUES (gen_random_uuid(), $1, $2, 'DRAFT', $3, $4, $5, $6, $7, $8, $9, $10)
-      RETURNING *
-    `, [
-      orderNumber, header.supplier_id, header.origin, header.order_date, header.expected_date,
-      header.warehouse_id || null, header.supplier_reference || null, header.tax_rate, header.notes || null, userId,
-    ]);
-    let order = r.rows[0];
-    await insertLines(client, order.order_id, header.supplier_id, lines);
-    order = await recalcTotals(client, order.order_id);
+  const r = await client.query(`
+    INSERT INTO purchase_orders (
+      order_id, order_number, supplier_id, status, origin, order_date, expected_date,
+      warehouse_id, supplier_reference, tax_rate, notes, created_by
+    ) VALUES (gen_random_uuid(), $1, $2, 'DRAFT', $3, $4, $5, $6, $7, $8, $9, $10)
+    RETURNING *
+  `, [
+    orderNumber, header.supplier_id, header.origin, header.order_date, header.expected_date,
+    header.warehouse_id || null, header.supplier_reference || null, header.tax_rate, header.notes || null, userId,
+  ]);
+  let order = r.rows[0];
+  await insertLines(client, order.order_id, header.supplier_id, lines);
+  order = await recalcTotals(client, order.order_id);
 
-    await audit(client, order, userId, {
-      supplier: { old: null, new: names.supplierName },
-      ...(names.warehouseName ? { warehouse: { old: null, new: names.warehouseName } } : {}),
-      origin: { old: null, new: header.origin },
-      total: { old: null, new: toNum(order.total_amount) },
-      lines_count: { old: null, new: lines.length },
-    }, 'CREATE');
-    return order;
-  });
+  await audit(client, order, userId, {
+    supplier: { old: null, new: names.supplierName },
+    ...(names.warehouseName ? { warehouse: { old: null, new: names.warehouseName } } : {}),
+    origin: { old: null, new: header.origin },
+    total: { old: null, new: toNum(order.total_amount) },
+    lines_count: { old: null, new: lines.length },
+  }, 'CREATE');
+  return order;
 };
+
+const createOrder = (data, userId) => withTransaction((client) => createOrderTx(client, data, userId));
 
 const HEADER_FIELDS = ['supplier_id', 'warehouse_id', 'order_date', 'expected_date', 'supplier_reference', 'tax_rate', 'notes'];
 
@@ -194,7 +194,6 @@ const updateOrder = async (id, data, userId) => {
     const expected = dateStr(merged.expected_date);
     const names = await validateHeader(client, { ...merged, order_date: orderDate, expected_date: expected });
 
-    // Cambiar de proveedor sin mandar líneas nuevas dejaría costos del proveedor anterior.
     if (data.lines === undefined && merged.supplier_id !== before.supplier_id) {
       throw new AppError(400, 'Al cambiar de proveedor vuelve a indicar las líneas para actualizar los costos');
     }
@@ -410,4 +409,4 @@ const cancelOrder = async (id, reason, userId) => {
   });
 };
 
-module.exports = { createOrder, updateOrder, sendOrder, receiveOrder, closePending, cancelOrder };
+module.exports = { createOrder, createOrderTx, updateOrder, sendOrder, receiveOrder, closePending, cancelOrder };
