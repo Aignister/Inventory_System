@@ -1,5 +1,5 @@
 const pool = require('../config/db');
-const { STOCKOUT_ALERT, OVERSTOCK_ALERT, ROP_LOW, ROP_HIGH } = require('../constants/ml');
+const { STOCKOUT_ALERT, OVERSTOCK_ALERT, ROP_LOW, ROP_HIGH, INSIGHT_MAX_AGE_DAYS } = require('../constants/ml');
 
 const LATEST_RUNS = `
   SELECT DISTINCT ON (horizon_days)
@@ -17,6 +17,11 @@ const INSIGHTS_RUN = `
   SELECT mr.run_id FROM ml_model_runs mr
   WHERE mr.status = 'COMPLETED' AND EXISTS (SELECT 1 FROM ml_insights i WHERE i.run_id = mr.run_id)
   ORDER BY mr.completed_at DESC LIMIT 1
+`;
+
+const FRESH_INSIGHTS_RUN = `
+  SELECT mr.run_id FROM ml_model_runs mr
+  WHERE mr.run_id = (${INSIGHTS_RUN}) AND mr.completed_at >= NOW() - make_interval(days => ${INSIGHT_MAX_AGE_DAYS})
 `;
 
 const getLatestRuns = async () => (await pool.query(LATEST_RUNS)).rows;
@@ -149,5 +154,5 @@ const getItemForecast = async (itemType, id, { weeks = 26 } = {}) => {
 
 module.exports = {
   getLatestRuns, getLiveAccuracy, getRunHistory, getInsights, getInsightsSummary, getItemForecast, RISK_FILTERS,
-  LATEST_RUNS, INSIGHTS_RUN,
+  LATEST_RUNS, INSIGHTS_RUN, FRESH_INSIGHTS_RUN,
 };
